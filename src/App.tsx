@@ -1137,7 +1137,7 @@ function loadInitialSourceId(): PlaylistSourceId {
     localStorage.removeItem('jiostb_m3u_url_v1');
     localStorage.removeItem('jiostb_m3u_urls_v2');
     const saved = localStorage.getItem(LS_SOURCE_ID);
-    if (saved === 's1' || saved === 's2' || saved === 'freetv' || saved === 'all') {
+    if (saved === 's1' || saved === 's2' || saved === 's3' || saved === 'freetv' || saved === 'all') {
       return saved;
     }
   } catch {
@@ -1356,15 +1356,21 @@ export default function App() {
     }
   }, []);
 
-  // Auto-refresh playlist fresh from server code links whenever the user opens the website
+  // Load instantly from warm server cache on open (server auto-revalidates in background), then sync EPG
   useEffect(() => {
-    loadPlaylist(activeSourceId, { refresh: true, autoFallback: true, silent: true });
-    loadEpgSummary();
+    loadPlaylist(activeSourceId, { refresh: false, autoFallback: true, silent: true });
     const epgInterval = window.setInterval(loadEpgSummary, 2 * 60 * 1000);
     return () => window.clearInterval(epgInterval);
     // Run only on initial page mount + EPG polling interval
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Re-sync EPG summary whenever active playlist or server changes so channel IDs always match
+  useEffect(() => {
+    if (playlist?.channels?.length) {
+      loadEpgSummary();
+    }
+  }, [playlist?.activeSourceId, playlist?.fetchedAt, playlist?.channels?.length, loadEpgSummary]);
 
   const allChannels = useMemo(() => playlist?.channels || [], [playlist]);
 
@@ -1679,9 +1685,8 @@ export default function App() {
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-xs font-medium text-white/90 transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      s.ok ? 'bg-emerald-400' : 'bg-amber-400'
-                    }`}
+                    className={`w-1.5 h-1.5 rounded-full ${s.ok ? 'bg-emerald-400' : 'bg-amber-400'
+                      }`}
                   />
                   Switch to {s.label}
                 </button>
@@ -1719,11 +1724,10 @@ export default function App() {
                   key={`${pill.type}_${pill.value}`}
                   type="button"
                   onClick={() => handleSelectCategory(pill)}
-                  className={`shrink-0 px-4 py-1.5 rounded-full text-[12px] tracking-[-0.01em] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    active
-                      ? 'bg-white text-[#090B10] font-semibold shadow-[0_2px_10px_rgba(0,0,0,0.3)]'
-                      : 'bg-white/[0.045] hover:bg-white/[0.1] text-white/65 hover:text-white font-medium'
-                  }`}
+                  className={`shrink-0 px-4 py-1.5 rounded-full text-[12px] tracking-[-0.01em] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${active
+                    ? 'bg-white text-[#090B10] font-semibold shadow-[0_2px_10px_rgba(0,0,0,0.3)]'
+                    : 'bg-white/[0.045] hover:bg-white/[0.1] text-white/65 hover:text-white font-medium'
+                    }`}
                 >
                   {pill.label}
                 </button>
@@ -1831,11 +1835,10 @@ export default function App() {
                       key={`mob_${pill.type}_${pill.value}`}
                       type="button"
                       onClick={() => handleSelectCategory(pill)}
-                      className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs transition-all duration-150 ${
-                        active
-                          ? 'bg-white text-[#090B10] font-semibold'
-                          : 'bg-white/[0.05] text-white/70 hover:text-white font-medium'
-                      }`}
+                      className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs transition-all duration-150 ${active
+                        ? 'bg-white text-[#090B10] font-semibold'
+                        : 'bg-white/[0.05] text-white/70 hover:text-white font-medium'
+                        }`}
                     >
                       {pill.label}
                     </button>
@@ -1849,33 +1852,30 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMobilePanel('channels')}
-                    className={`min-h-[36px] rounded-full transition-all duration-150 ${
-                      mobilePanel === 'channels'
-                        ? 'bg-white text-[#090B10] font-semibold'
-                        : 'text-white/60 hover:text-white font-medium'
-                    }`}
+                    className={`min-h-[36px] rounded-full transition-all duration-150 ${mobilePanel === 'channels'
+                      ? 'bg-white text-[#090B10] font-semibold'
+                      : 'text-white/60 hover:text-white font-medium'
+                      }`}
                   >
                     Channels ({categoryChannels.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobilePanel('schedule')}
-                    className={`min-h-[36px] rounded-full transition-all duration-150 ${
-                      mobilePanel === 'schedule'
-                        ? 'bg-white text-[#090B10] font-semibold'
-                        : 'text-white/60 hover:text-white font-medium'
-                    }`}
+                    className={`min-h-[36px] rounded-full transition-all duration-150 ${mobilePanel === 'schedule'
+                      ? 'bg-white text-[#090B10] font-semibold'
+                      : 'text-white/60 hover:text-white font-medium'
+                      }`}
                   >
                     Schedule
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobilePanel('dock')}
-                    className={`min-h-[36px] rounded-full transition-all duration-150 ${
-                      mobilePanel === 'dock'
-                        ? 'bg-white text-[#090B10] font-semibold'
-                        : 'text-white/60 hover:text-white font-medium'
-                    }`}
+                    className={`min-h-[36px] rounded-full transition-all duration-150 ${mobilePanel === 'dock'
+                      ? 'bg-white text-[#090B10] font-semibold'
+                      : 'text-white/60 hover:text-white font-medium'
+                      }`}
                   >
                     Quick Zap
                   </button>
@@ -1933,11 +1933,10 @@ export default function App() {
                           key={`mob_dock_${ch.id}`}
                           type="button"
                           onClick={() => selectChannel(ch)}
-                          className={`rounded-2xl p-3.5 text-left transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                            isActive
-                              ? 'bg-white/[0.11] ring-1 ring-inset ring-white/75'
-                              : 'bg-white/[0.04] hover:bg-white/[0.075]'
-                          }`}
+                          className={`rounded-2xl p-3.5 text-left transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${isActive
+                            ? 'bg-white/[0.11] ring-1 ring-inset ring-white/75'
+                            : 'bg-white/[0.04] hover:bg-white/[0.075]'
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2 mb-2.5">
                             <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
@@ -1961,9 +1960,8 @@ export default function App() {
                             )}
                           </div>
                           <p
-                            className={`text-[11px] truncate mt-0.5 ${
-                              nowProg ? 'text-white/65' : 'text-white/45'
-                            }`}
+                            className={`text-[11px] truncate mt-0.5 ${nowProg ? 'text-white/65' : 'text-white/45'
+                              }`}
                           >
                             {nowProg ? nowProg.title : `${ch.language} · ${ch.genre}`}
                           </p>
@@ -2008,11 +2006,10 @@ export default function App() {
                             key={`dock_${ch.id}`}
                             type="button"
                             onClick={() => selectChannel(ch)}
-                            className={`group shrink-0 w-[160px] rounded-2xl p-3 text-left transition-all duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-white/65 ${
-                              isActive
-                                ? 'bg-white/[0.12] ring-1 ring-inset ring-white/80 scale-[1.02]'
-                                : 'bg-white/[0.04] hover:bg-white/[0.08] hover:scale-[1.02]'
-                            }`}
+                            className={`group shrink-0 w-[160px] rounded-2xl p-3 text-left transition-all duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-white/65 ${isActive
+                              ? 'bg-white/[0.12] ring-1 ring-inset ring-white/80 scale-[1.02]'
+                              : 'bg-white/[0.04] hover:bg-white/[0.08] hover:scale-[1.02]'
+                              }`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-2.5">
                               <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
@@ -2036,9 +2033,8 @@ export default function App() {
                               )}
                             </div>
                             <p
-                              className={`text-[11px] truncate mt-0.5 ${
-                                nowProg ? 'text-white/65' : 'text-white/45'
-                              }`}
+                              className={`text-[11px] truncate mt-0.5 ${nowProg ? 'text-white/65' : 'text-white/45'
+                                }`}
                             >
                               {nowProg ? nowProg.title : `${ch.language} · ${ch.genre}`}
                             </p>
@@ -2109,9 +2105,8 @@ export default function App() {
         <button
           type="button"
           onClick={() => setViewMode('live')}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
-            viewMode === 'live' ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
-          }`}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${viewMode === 'live' ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
+            }`}
         >
           <Tv className="w-[18px] h-[18px]" />
           <span>Live TV</span>
@@ -2119,9 +2114,8 @@ export default function App() {
         <button
           type="button"
           onClick={() => setViewMode('guide')}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
-            viewMode === 'guide' ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
-          }`}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${viewMode === 'guide' ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
+            }`}
         >
           <CalendarClock className="w-[18px] h-[18px]" />
           <span>TV Guide</span>
@@ -2129,9 +2123,8 @@ export default function App() {
         <button
           type="button"
           onClick={() => setViewMode('discover')}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
-            viewMode === 'discover' ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
-          }`}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${viewMode === 'discover' ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
+            }`}
         >
           <Film className="w-[18px] h-[18px]" />
           <span>Shows</span>
@@ -2139,9 +2132,8 @@ export default function App() {
         <button
           type="button"
           onClick={() => setCategoryDrawerOpen(true)}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
-            categoryDrawerOpen ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
-          }`}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${categoryDrawerOpen ? 'text-white font-semibold' : 'text-white/45 hover:text-white/80'
+            }`}
         >
           <Layers className="w-[18px] h-[18px]" />
           <span>Browse</span>
