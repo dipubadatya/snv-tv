@@ -173,7 +173,7 @@ async function fetchSingleSourceRaw(source, force = false) {
   if (!force && !isTokenExpiring && cached && ageMs < PLAYLIST_TTL_MS) {
     // Stale-while-revalidate: serve instantly from memory and refresh silently in background if >2m old
     if (ageMs >= PLAYLIST_STALE_REVALIDATE_MS && !inFlightSourceFetches.has(source.id)) {
-      fetchSingleSourceRaw(source, true).catch(() => {});
+      fetchSingleSourceRaw(source, true).catch(() => { });
     }
     return cached.parsed;
   }
@@ -262,7 +262,7 @@ async function fetchAndParseSourceMode(requestedMode = DEFAULT_SOURCE_ID, force 
     indexChannels(data, mode);
     // Background revalidate if >2m old so website open is instant AND stays fresh
     if (ageMs >= PLAYLIST_STALE_REVALIDATE_MS) {
-      fetchAndParseSourceMode(mode, true, false).catch(() => {});
+      fetchAndParseSourceMode(mode, true, false).catch(() => { });
     }
     return data;
   }
@@ -383,12 +383,19 @@ async function handleStreamProxy(req, res) {
     return res.status(400).json({ error: 'Missing or invalid url query param' });
   }
 
-  // Ensure channel index is loaded if stream requested right after boot
+  // Ensure channel index is loaded if stream requested right after boot / serverless cold start
   if (channelLookup.size === 0) {
     try {
       await fetchAndParseSourceMode(activeSourceMode, false, true);
     } catch {
       // continue even if warmup failed
+    }
+  }
+  if (process.env.VERCEL && chId && !channelLookup.has(chId) && !mergedPlaylistCache.has('all')) {
+    try {
+      await fetchAndParseSourceMode('all', false, true);
+    } catch {
+      // continue even if all-source lookup failed
     }
   }
 
@@ -535,7 +542,7 @@ async function handleStreamProxy(req, res) {
       (response.status === 403 || response.status === 401)
     ) {
       if (inFlightTokenRefresh) {
-        await inFlightTokenRefresh.catch(() => {});
+        await inFlightTokenRefresh.catch(() => { });
         ({ response, strategy, cookie } = await tryStrategies());
       } else if (Date.now() - lastAutoTokenRefreshAt > 20_000) {
         lastAutoTokenRefreshAt = Date.now();
@@ -562,8 +569,8 @@ async function handleStreamProxy(req, res) {
       typeof response.headers.getSetCookie === 'function'
         ? response.headers.getSetCookie()
         : response.headers.get('set-cookie')
-        ? [response.headers.get('set-cookie')]
-        : [];
+          ? [response.headers.get('set-cookie')]
+          : [];
     if (chId && setCookies.length > 0) {
       sessionCookies.set(chId, mergeCookies(cookie, setCookies));
     }
@@ -666,7 +673,7 @@ app.get('/api/epg/status', async (req, res) => {
 app.get('/api/epg/summary', async (req, res) => {
   await epgService.ensureLoaded();
   if (channelLookup.size === 0) {
-    await fetchAndParseSourceMode(activeSourceMode, false, true).catch(() => {});
+    await fetchAndParseSourceMode(activeSourceMode, false, true).catch(() => { });
   }
   const nowMs = Date.now();
   const activeChannels = Array.from(channelLookup.values());
@@ -737,8 +744,8 @@ app.post('/api/epg/refresh', async (req, res) => {
   res.json(epgService.getStatus());
 });
 
-// Serve built React app if dist exists
-if (fs.existsSync(distDir)) {
+// Serve built React app if dist exists locally (on Vercel, CDN serves dist/)
+if (!process.env.VERCEL && fs.existsSync(distDir)) {
   app.use(express.static(distDir, { maxAge: '1h' }));
   app.get('*', (req, res) => {
     res.sendFile(path.join(distDir, 'index.html'));
@@ -749,18 +756,22 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`JioSTB+ Live server listening on http://0.0.0.0:${PORT}`);
-  // Warm up default source + EPG immediately on boot, then stagger secondary sources sequentially to avoid worker throttling
-  epgService.ensureLoaded(false).catch((e) => console.error('[Warmup EPG]', e.message));
-  fetchAndParseSourceMode(DEFAULT_SOURCE_ID, false, true)
-    .catch((e) => console.error('[Warmup M3U]', e.message))
-    .finally(async () => {
-      for (const src of PLAYLIST_SOURCES) {
-        if (src.id !== DEFAULT_SOURCE_ID) {
-          await fetchSingleSourceRaw(src, false).catch(() => {});
+if (!process.env.VERCEL) {
+  const PORT = Number(process.env.PORT || 3000);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`JioSTB+ Live server listening on http://0.0.0.0:${PORT}`);
+    // Warm up default source + EPG immediately on boot, then stagger secondary sources sequentially to avoid worker throttling
+    epgService.ensureLoaded(false).catch((e) => console.error('[Warmup EPG]', e.message));
+    fetchAndParseSourceMode(DEFAULT_SOURCE_ID, false, true)
+      .catch((e) => console.error('[Warmup M3U]', e.message))
+      .finally(async () => {
+        for (const src of PLAYLIST_SOURCES) {
+          if (src.id !== DEFAULT_SOURCE_ID) {
+            await fetchSingleSourceRaw(src, false).catch(() => {});
+          }
         }
-      }
-    });
-});
+      });
+  });
+}
+
+export default app;
