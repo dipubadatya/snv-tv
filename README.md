@@ -1,4 +1,4 @@
-# JioSTB+ Live — Smart IPTV Cinema & Live TV Guide
+# SNV-TV Live — Smart IPTV Cinema & Live TV Guide
 
 ## Quick Start (Local Machine)
 
