@@ -5,6 +5,10 @@ const CACHE_TTL = 15 * 60 * 1000;
 
 // Direct JioTV CORS-open EPG API (works directly from Indian browsers for Today + Tomorrow + all 1100+ channels!)
 export async function fetchDirectJioEpg(channelId: string, dayOffset = 0): Promise<EpgProgramme[]> {
+  // JioTV's direct EPG endpoint only accepts 1-4 digit JioTV numeric channel IDs
+  if (!/^\d{1,4}$/.test(channelId)) {
+    return [];
+  }
   const key = `${channelId}_${dayOffset}`;
   const cached = clientEpgCache.get(key);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) {
@@ -56,33 +60,42 @@ export async function fetchDirectJioEpg(channelId: string, dayOffset = 0): Promi
 
 export async function fetchChannelScheduleSmart(
   channelId: string,
-  dayOffset: 0 | 1 = 0
+  dayOffset: 0 | 1 = 0,
+  channelName = ''
 ): Promise<{ items: EpgProgramme[]; source: 'xmltv' | 'jiotv-live' | 'none' }> {
-  // Tomorrow (offset=1) queries JioTV direct API first
-  if (dayOffset === 1) {
-    const directTomorrow = await fetchDirectJioEpg(channelId, 1);
-    if (directTomorrow.length > 0) {
-      return { items: directTomorrow, source: 'jiotv-live' };
-    }
-    return { items: [], source: 'none' };
-  }
-
-  // Today (offset=0): try fast local backend XMLTV first, then live JioTV API fallback if empty
+  // Check local XMLTV first for both Today and Tomorrow (sflex XMLTV includes 3-4 days!)
   try {
-    const res = await fetch(`/api/epg/channel/${encodeURIComponent(channelId)}`);
+    const qs = channelName ? `?name=${encodeURIComponent(channelName)}` : '';
+    const res = await fetch(`/api/epg/channel/${encodeURIComponent(channelId)}${qs}`);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.schedule) && data.schedule.length > 0) {
-        return { items: data.schedule, source: 'xmltv' };
+        if (dayOffset === 1) {
+          const istOffsetMs = 5.5 * 3600 * 1000;
+          const nowIst = new Date(Date.now() + istOffsetMs);
+          const tomStart =
+            Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + 1) -
+            istOffsetMs;
+          const tomEnd = tomStart + 24 * 3600 * 1000;
+          const tomItems = (data.schedule as EpgProgramme[]).filter(
+            (p) => p.stop > tomStart && p.start < tomEnd
+          );
+          if (tomItems.length > 0) {
+            return { items: tomItems, source: 'xmltv' };
+          }
+        } else {
+          return { items: data.schedule, source: 'xmltv' };
+        }
       }
     }
   } catch {
     // fallback below
   }
 
-  const directToday = await fetchDirectJioEpg(channelId, 0);
-  if (directToday.length > 0) {
-    return { items: directToday, source: 'jiotv-live' };
+  // Fallback to JioTV direct CORS API for 1-4 digit JioTV IDs
+  const directItems = await fetchDirectJioEpg(channelId, dayOffset);
+  if (directItems.length > 0) {
+    return { items: directItems, source: 'jiotv-live' };
   }
   return { items: [], source: 'none' };
 }

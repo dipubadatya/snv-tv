@@ -97,7 +97,7 @@ export const NowNextSchedule: React.FC<NowNextScheduleProps> = ({
     }
     let cancelled = false;
     setLoading(true);
-    fetchChannelScheduleSmart(channel.id, dayOffset)
+    fetchChannelScheduleSmart(channel.id, dayOffset, channel.name)
       .then((res) => {
         if (cancelled) return;
         setSchedule(res.items);

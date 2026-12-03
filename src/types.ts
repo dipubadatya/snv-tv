@@ -11,6 +11,11 @@ export interface Channel {
   manifestType: string;
   licenseType: string;
   clearKeys: Record<string, string> | null;
+  drm?: {
+    type: 'clearkey';
+    keyId: string;
+    key: string;
+  };
   cookie: string;
   userAgent: string;
   referrer?: string;
@@ -21,7 +26,7 @@ export interface Channel {
   isGlobalPlayable: boolean;
 }
 
-export type PlaylistSourceId = 's1' | 's2' | 'freetv' | 'all';
+export type PlaylistSourceId = 's1' | 's2' | 's3' | 'freetv' | 'all';
 
 export interface PlaylistSourceInfo {
   id: string;

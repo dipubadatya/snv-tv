@@ -119,6 +119,7 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         channelIds: tabChannels.map((c) => c.id),
+        channels: tabChannels.map((c) => ({ id: c.id, name: c.name })),
         startMs: windowStart,
         endMs: windowEnd,
       }),
