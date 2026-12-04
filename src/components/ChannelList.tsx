@@ -1,4 +1,3 @@
-
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Star, Search, X, SlidersHorizontal, CalendarCheck } from 'lucide-react';
 import { Channel, CategorySelection, EpgSummaryEntry } from '../types';
@@ -25,14 +24,15 @@ interface ChannelListProps {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tokens — one chip language for every filter in the panel            */
+/* Spatial Glass Tokens                                                */
 /* ------------------------------------------------------------------ */
 
 const CHIP_BASE =
-  'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40';
-const CHIP_ON = 'border-white bg-white text-[#080A0F]';
+  'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] tracking-[-0.01em] transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50';
+const CHIP_ON =
+  'border-white bg-white text-[#10141D] font-semibold shadow-[0_3px_12px_rgba(255,255,255,0.22)]';
 const CHIP_OFF =
-  'border-white/10 bg-white/[0.04] text-white/65 hover:bg-white/[0.08] hover:text-white';
+  'border-white/[0.14] bg-white/[0.07] text-white/75 font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.14] hover:border-white/[0.22] hover:text-white';
 
 interface ChipProps {
   active: boolean;
@@ -54,9 +54,11 @@ const Chip: React.FC<ChipProps> = ({ active, onClick, title, children }) => (
 );
 
 const ROW_BASE =
-  'group relative flex min-h-[60px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition-[background-color,border-color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 active:scale-[0.995]';
-const ROW_ACTIVE = 'border-white/10 bg-white/[0.08]';
-const ROW_IDLE = 'border-transparent bg-transparent hover:border-white/10 hover:bg-white/[0.05]';
+  'group relative flex min-h-[64px] cursor-pointer items-center gap-3 rounded-2xl border px-3 py-2.5 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 active:scale-[0.99]';
+const ROW_ACTIVE =
+  'border-white/[0.22] bg-white/[0.13] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_-6px_rgba(0,0,0,0.45)]';
+const ROW_IDLE =
+  'border-transparent bg-transparent hover:border-white/[0.12] hover:bg-white/[0.07] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
 
 const PAGE = 60;
 const STEP = 80;
@@ -116,7 +118,6 @@ export const ChannelList: React.FC<ChannelListProps> = ({
     });
   }, [channels, category.type, subFilter, hdOnly, epgOnly, epgSummary]);
 
-  // Infinite scroll replaces the "Load more" button wherever supported.
   useEffect(() => {
     const el = sentinelRef.current;
     if (!autoLoad || !el || visibleCount >= filteredChannels.length) return;
@@ -144,18 +145,29 @@ export const ChannelList: React.FC<ChannelListProps> = ({
   };
 
   return (
-    <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl xl:h-full xl:w-[380px] 2xl:w-[410px]">
-      {/* Header */}
-      <div className="shrink-0 space-y-2.5 border-b border-white/[0.08] px-3.5 py-3 sm:px-4">
+    <aside className="relative flex w-full shrink-0 flex-col overflow-hidden rounded-[10px] border border-white/[0.18] bg-[#1C222D]/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_20px_54px_-14px_rgba(0,0,0,0.65)] backdrop-blur-3xl xl:h-full xl:w-[385px] 2xl:w-[415px]">
+      {/* Relaxing Ambient Luminance Glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-20 -right-16 h-56 w-56 rounded-full bg-sky-300/[0.08] blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 -left-16 h-64 w-64 rounded-full bg-amber-300/[0.1] blur-3xl"
+      />
+
+      {/* Frosted Header & Filter Controls */}
+      <div className="relative z-10 shrink-0 space-y-3 border-b border-white/[0.1] bg-white/[0.03] px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-sm font-semibold tracking-tight text-white">
+            <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-white/95">
               {category.label}
             </h2>
-            <span className="shrink-0 rounded-md bg-white/[0.08] px-1.5 py-px text-[10px] font-medium leading-4 tabular-nums text-white/55">
-              {filteredChannels.length}
+            <span className="shrink-0 rounded-full border border-white/[0.14] bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-white/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
+              {filteredChannels.length.toLocaleString()}
             </span>
           </div>
+
           <div className="flex shrink-0 items-center gap-1.5">
             <Chip active={hdOnly} onClick={() => onHdOnlyChange(!hdOnly)} title="HD channels only">
               HD
@@ -166,64 +178,66 @@ export const ChannelList: React.FC<ChannelListProps> = ({
               title="Channels with a live TV schedule"
             >
               <CalendarCheck className="h-3.5 w-3.5" />
-              EPG
+              <span>EPG</span>
             </Chip>
           </div>
         </div>
 
-        {/* Filter */}
+        {/* Frosted Pill Search Input */}
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/45" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter channels or shows…"
             aria-label="Filter channels"
-            className="h-9 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-8 pr-9 text-xs text-white outline-none transition-colors placeholder:text-white/40 focus:border-white/25 focus:bg-white/[0.06]"
+            className="h-9 w-full rounded-full border border-white/[0.14] bg-white/[0.07] pl-9 pr-9 text-[12.5px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none transition-all duration-150 placeholder:text-white/45 focus:border-white/[0.28] focus:bg-white/[0.12] focus:ring-2 focus:ring-white/25"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="Clear filter"
-              className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/10 hover:text-white"
+              className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.14] hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
 
-        {/* Contextual sub-filter chips */}
+        {/* Contextual Sub-Filter Pills */}
         {subChips.length > 1 && (
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <Chip active={subFilter === 'All'} onClick={() => onSubFilterChange('All')}>
               All
             </Chip>
             {subChips.map(([label, cnt]) => (
               <Chip key={label} active={subFilter === label} onClick={() => onSubFilterChange(label)}>
                 <span>{label}</span>
-                <span className="text-[10px] tabular-nums opacity-60">{cnt}</span>
+                <span className="text-[10px] tabular-nums opacity-65">{cnt}</span>
               </Chip>
             ))}
           </div>
         )}
       </div>
 
-      {/* Channel rows */}
-      <div className="space-y-0.5 p-2 pb-3 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.18)_transparent]">
+      {/* Scrollable Channel Rows */}
+      <div className="relative z-10 space-y-1 p-2.5 pb-3.5 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {visibleList.length === 0 ? (
           <div className="px-6 py-14 text-center">
-            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] ring-1 ring-white/10">
-              <SlidersHorizontal className="h-5 w-5 text-white/50" />
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.16] bg-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+              <SlidersHorizontal className="h-5 w-5 text-white/60" />
             </div>
-            <p className="text-sm font-medium text-white/85">No channels match</p>
-            <p className="mt-1 text-xs text-white/45">Clear the filter or turn off HD / EPG.</p>
+            <p className="text-[14px] font-semibold text-white/90">No channels match</p>
+            <p className="mt-1 text-[12px] text-white/50">
+              Clear the search filter or turn off HD / EPG.
+            </p>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetFilters}
-                className="mt-4 inline-flex h-9 items-center rounded-full border border-white/15 bg-white/[0.06] px-4 text-xs font-medium text-white/85 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+                className="mt-4 inline-flex h-9 items-center rounded-full border border-white/[0.18] bg-white/[0.1] px-4 text-[12px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-all duration-150 hover:bg-white hover:text-[#10141D] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
               >
                 Reset filters
               </button>
@@ -254,19 +268,19 @@ export const ChannelList: React.FC<ChannelListProps> = ({
                   }}
                   className={`${ROW_BASE} ${isActive ? ROW_ACTIVE : ROW_IDLE}`}
                 >
-                  {/* Accent bar marks the channel on screen */}
+                  {/* Luminous Active Indicator Pill */}
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-white"
+                      className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.85)]"
                     />
                   )}
 
-                  {/* Channel number + logo */}
+                  {/* Channel Number & Logo Plate */}
                   <div className="flex shrink-0 items-center gap-2.5">
                     <span
-                      className={`w-7 text-right text-[11px] font-medium tabular-nums sm:w-8 ${
-                        isActive ? 'text-white/80' : 'text-white/35'
+                      className={`w-7 text-right text-[11px] font-semibold tabular-nums sm:w-8 ${
+                        isActive ? 'text-white/90' : 'text-white/40 group-hover:text-white/60'
                       }`}
                     >
                       {ch.channelNo}
@@ -274,63 +288,67 @@ export const ChannelList: React.FC<ChannelListProps> = ({
                     <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
                   </div>
 
-                  {/* Name + Now/Next */}
+                  {/* Channel Title & Live EPG Metadata */}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`truncate text-[13px] font-medium ${
-                          isActive ? 'text-white' : 'text-white/85 group-hover:text-white'
+                        className={`truncate text-[13.5px] font-semibold tracking-[-0.01em] ${
+                          isActive ? 'text-white' : 'text-white/90 group-hover:text-white'
                         }`}
                       >
                         {ch.name}
                       </span>
                       {ch.isHD && (
-                        <span className="shrink-0 rounded-[4px] px-1 py-px text-[9px] font-semibold leading-4 text-white/60 ring-1 ring-inset ring-white/20">
+                        <span className="shrink-0 rounded-md border border-white/[0.16] bg-white/[0.07] px-1.5 py-px text-[9px] font-semibold tracking-[0.04em] text-white/75">
                           HD
                         </span>
                       )}
                       {isActive && (
                         <span
                           aria-hidden="true"
-                          className="ml-auto flex h-2.5 shrink-0 items-end gap-[2px]"
+                          className="ml-auto flex h-3 shrink-0 items-end gap-[2px]"
                         >
-                          <span className="h-full w-[2px] rounded-sm bg-emerald-400 motion-safe:animate-pulse" />
-                          <span className="h-[55%] w-[2px] rounded-sm bg-emerald-400 motion-safe:animate-pulse [animation-delay:250ms]" />
-                          <span className="h-[80%] w-[2px] rounded-sm bg-emerald-400 motion-safe:animate-pulse [animation-delay:500ms]" />
+                          <span className="h-full w-[2px] rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] motion-safe:animate-pulse" />
+                          <span className="h-[55%] w-[2px] rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] motion-safe:animate-pulse [animation-delay:250ms]" />
+                          <span className="h-[80%] w-[2px] rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] motion-safe:animate-pulse [animation-delay:500ms]" />
                         </span>
                       )}
                     </div>
 
                     {nowProg ? (
                       <div className="mt-1 space-y-1">
-                        <p className="truncate text-xs text-white/70">{nowProg.title}</p>
+                        <p className="truncate text-[12px] font-medium text-white/75">
+                          {nowProg.title}
+                        </p>
                         <div className="flex items-center gap-2">
-                          <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/10">
+                          <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.12]">
                             <div
-                              className="h-full rounded-full bg-emerald-400 transition-[width] duration-1000 ease-linear"
+                              className="h-full rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] transition-[width] duration-1000 ease-linear"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                          <span className="shrink-0 text-[10px] tabular-nums text-white/40">
+                          <span className="shrink-0 text-[10px] font-medium tabular-nums text-white/45">
                             {formatTimeIST(nowProg.stop)}
                           </span>
                         </div>
                         {nextProg && (
                           <p className="truncate text-[11px] text-white/45">
-                            <span className="tabular-nums">{formatTimeIST(nextProg.start)}</span>
+                            <span className="tabular-nums text-white/55">
+                              {formatTimeIST(nextProg.start)}
+                            </span>
                             {' · '}
                             {nextProg.title}
                           </p>
                         )}
                       </div>
                     ) : (
-                      <p className="mt-0.5 truncate text-[11px] text-white/45">
+                      <p className="mt-0.5 truncate text-[11.5px] text-white/45">
                         {ch.language} · {ch.genre}
                       </p>
                     )}
                   </div>
 
-                  {/* Favorite — 44px touch target */}
+                  {/* Favorite Toggle Orb */}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -340,15 +358,15 @@ export const ChannelList: React.FC<ChannelListProps> = ({
                     aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'}
                     aria-pressed={isFav}
                     title={isFav ? 'Remove from favorites' : 'Add to favorites'}
-                    className={`-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-[color,opacity] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                    className={`-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-150 hover:bg-white/[0.1] active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 ${
                       isFav
-                        ? 'text-amber-400'
-                        : 'text-white/30 opacity-60 group-hover:opacity-100 hover:text-white/80 focus-visible:opacity-100'
+                        ? 'text-amber-300'
+                        : 'text-white/35 opacity-65 group-hover:opacity-100 hover:text-white/90 focus-visible:opacity-100'
                     }`}
                   >
                     <Star
-                      className={`h-4 w-4 transition-transform duration-150 active:scale-90 ${
-                        isFav ? 'fill-amber-400' : ''
+                      className={`h-4 w-4 transition-transform duration-150 ${
+                        isFav ? 'fill-amber-300 drop-shadow-[0_0_8px_rgba(252,211,77,0.6)]' : ''
                       }`}
                     />
                   </button>
@@ -362,7 +380,7 @@ export const ChannelList: React.FC<ChannelListProps> = ({
               <button
                 type="button"
                 onClick={() => setVisibleCount((c) => c + STEP)}
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-white/[0.04] text-xs font-medium text-white/80 transition-colors hover:bg-white/[0.08] hover:text-white"
+                className="mt-1.5 min-h-[42px] w-full rounded-full border border-white/[0.15] bg-white/[0.08] text-[12px] font-semibold text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-150 hover:bg-white/[0.15] hover:text-white active:scale-[0.99]"
               >
                 Show more ({filteredChannels.length - visibleCount})
               </button>
