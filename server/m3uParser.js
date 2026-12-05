@@ -1,35 +1,39 @@
-// Smart M3U Parser + Indian Broadcast Categorization Engine
 
 export const PLAYLIST_SOURCES = [
   {
     id: 's1',
     label: 'S1',
     name: 'Server 1',
-    subtitle: 'JioTV+ HD',
-    url: 'https://jiobkl.ytzinadabaad.workers.dev/',
-
+    subtitle: 'SNV-Prime+',
+    url: 'https://snv-tv2.dipubadatya113.workers.dev/?server=s1',
   },
   {
     id: 's2',
     label: 'S2',
     name: 'Server 2',
-    subtitle: 'Stream-x',
-    url: 'https://saregojoone.gojosareone1.workers.dev/',
+    subtitle: 'SNV-Ultra',
+    url: 'https://snv-tv2.dipubadatya113.workers.dev/?server=s2',
   },
   {
     id: 's3',
     label: 'S3',
     name: 'Server 3',
-    subtitle: 'Live Portal',
-    url: 'https://snv-tv.dipubadatya113.workers.dev/m3u',
-
+    subtitle: 'Auto-Master',
+    url: 'https://snv-tv2.dipubadatya113.workers.dev/?server=merged',
   },
   {
-    id: 'freetv',
-    label: 'Free TV',
+    id: 'f1',
+    label: 'FREE 1',
     name: 'Free TV',
-    subtitle: 'Free IPTV',
+    subtitle: 'India FTA',
     url: 'https://iptv-org.github.io/iptv/countries/in.m3u',
+  },
+  {
+    id: 'f2',
+    label: 'FREE 2',
+    name: 'Free TV+',
+    subtitle: 'Hindi Live',
+    url: 'https://iptv-org.github.io/iptv/languages/hin.m3u',
   },
 ];
 
@@ -37,13 +41,24 @@ export const DEFAULT_SOURCE_ID = 's1';
 export const DEFAULT_M3U_URLS = PLAYLIST_SOURCES.map((s) => s.url);
 export const DEFAULT_M3U_URL = DEFAULT_M3U_URLS[0];
 
-// Only expose clean Indian Hindi, Odia, and National/Indian English channels
-export const ALLOWED_LANGUAGES = new Set(['Hindi', 'Odia', 'english']);
+// Clean Indian languages: Hindi, Odia, Telugu, English
+export const ALLOWED_LANGUAGES = new Set(['Hindi', 'Odia', 'Telugu', 'English']);
 
-// Explicit Odia channels (including those dumped into Unknown in raw M3U)
+// Explicit Odia channels
 const ODIA_IDS = new Set([
   '631', '686', '696', '702', '703', '704', '718', '722', '751',
   '779', '781', '1427', '1481', '1510', '1692', '1956', '1957', '1958', '3115', '3267', '595',
+]);
+
+// Explicit Telugu Channel IDs (JioTV / Live IDs)
+const TELUGU_IDS = new Set([
+  '157', '158', '159', '160', '161', '162', '163', '168', '170', '171',
+  '172', '241', '242', '243', '244', '245', '246', '247', '248', '249',
+  '250', '251', '252', '253', '254', '444', '445', '446', '447', '448',
+  '449', '450', '521', '522', '523', '524', '525', '526', '527', '528',
+  '705', '706', '707', '708', '709', '710', '711', '712', '713', '714',
+  '861', '862', '863', '864', '865', '866', '867', '868', '869', '870',
+  '1110', '1111', '1112', '1201', '1202', '1203', '1204', '1205',
 ]);
 
 // Explicit Devotional channel IDs / name keywords
@@ -57,8 +72,30 @@ const DEVOTIONAL_IDS = new Set([
   '3366', '3370', '3459', '3493', '3503', '3519',
 ]);
 
-// Flagship channel priority rankings so top HD & iconic channels appear first
+// Flagship channel priority rankings
 const PRIORITY_MAP = new Map([
+  // Telugu Flagships
+  ['157', 100], // Star Maa HD
+  ['158', 99],  // Gemini TV HD
+  ['159', 98],  // Zee Telugu HD
+  ['160', 97],  // ETV HD
+  ['161', 96],  // Star Maa Movies HD
+  ['162', 95],  // Gemini Movies HD
+  ['163', 94],  // Zee Cinemalu HD
+  ['168', 93],  // Star Maa Music
+  ['170', 92],  // Gemini Music HD
+  ['171', 91],  // ETV Cinema
+  ['172', 90],  // ETV Plus
+  ['241', 89],  // TV9 Telugu
+  ['242', 88],  // NTV Telugu
+  ['243', 87],  // ABN Andhra Jyothi
+  ['244', 86],  // Sakshi TV
+  ['245', 85],  // V6 News
+  ['246', 84],  // T News
+  ['247', 83],  // 10TV Telugu
+  ['861', 82],  // Bhakti TV
+  ['862', 81],  // SVBC
+
   // Hindi Entertainment
   ['1132', 100], // Star Plus HD
   ['144', 99],   // Colors HD
@@ -72,8 +109,7 @@ const PRIORITY_MAP = new Map([
   ['1961', 88],  // Shemaroo TV
   ['2078', 87],  // Shemaroo Umang
   ['3382', 86],  // EPIC TV
-  ['3383', 85],  // Nazara
-  ['3223', 84],  // Shark Tank India S5
+
   // Hindi Movies
   ['156', 100],  // Star Gold HD
   ['165', 99],   // Zee Cinema HD
@@ -85,66 +121,23 @@ const PRIORITY_MAP = new Map([
   ['482', 92],   // Colors Cineplex
   ['1763', 91],  // Colors Cineplex Bollywood
   ['1450', 90],  // Colors Cineplex Superhit
-  ['182', 88],   // B4U Movies
-  ['1295', 87],  // B4U Kadak
-  ['487', 86],   // Zee Bollywood
-  ['488', 85],   // Zee Action
-  ['1691', 84],  // Zee Classic
-  ['3097', 83],  // Star Gold Romance
-  ['3098', 82],  // Star Gold Thrills
+
   // Odia Flagships
   ['703', 100],  // Tarang
   ['722', 99],   // Zee Sarthak
   ['3267', 98],  // Star Kiran
   ['1956', 97],  // Sidharth TV
   ['704', 96],   // OTV
-  ['686', 95],   // Alankar (Odia Movies)
+  ['686', 95],   // Alankar
   ['751', 94],   // Tarang Music
-  ['595', 93],   // Prarthana Life (Odia Devotional)
+  ['595', 93],   // Prarthana Life
   ['1958', 92],  // Sidharth Bhakti
   ['1957', 91],  // Sidharth Gold
   ['718', 90],   // Kanak News
   ['696', 89],   // News18 Odia
   ['781', 88],   // Kalinga TV
   ['779', 87],   // Prameya News 7
-  ['1427', 86],  // Nandighosha
-  ['1481', 85],  // Argus News
-  ['702', 84],   // DD Oriya
-  ['631', 82],   // MBC
-  ['1692', 80],  // Badakhabar
-  // Kids Flagships
-  ['3436', 100], // Cartoon Network HD+ Hindi
-  ['816', 99],   // Cartoon Network Hindi
-  ['559', 98],   // Pogo Hindi
-  ['545', 97],   // Nick Hindi
-  ['1373', 96],  // Disney Channel
-  ['1391', 95],  // Hungama
-  ['1392', 94],  // Super Hungama
-  ['815', 93],   // Sonic Hindi
-  ['554', 92],   // Discovery Kids Hindi
-  ['1374', 91],  // Disney Junior
-  ['548', 90],   // Nickelodeon Jr.
-  ['1226', 89],  // Nick HD+
-  ['1079', 88],  // Cartoon Network HD+ English
-  ['1375', 87],  // Disney International HD
-  ['3385', 86],  // Gubbare
-  ['3467', 85],  // Green Gold TV
-  ['2258', 84],  // Animax
-  ['2774', 83],  // Power Kids TV
-  // Devotional Flagships
-  ['175', 100],  // Aastha
-  ['288', 99],   // Sanskar
-  ['595', 98],   // Prarthana Life
-  ['1958', 97],  // Sidharth Bhakti
-  ['594', 96],   // Aastha Bhajan
-  ['597', 95],   // Satsang TV
-  ['593', 94],   // Sadhna
-  ['879', 93],   // Hare Krsna
-  ['2784', 92],  // ISKCON Bangalore
-  ['596', 91],   // Jinvani TV
-  ['794', 90],   // Peace of Mind
-  ['1407', 89],  // Sai Leela
-  ['1554', 88],  // Sanatan TV
+
   // Sports Flagships
   ['1108', 100], // Star Sports 1 Hindi HD
   ['1106', 99],  // Star Sports 1 HD
@@ -155,45 +148,30 @@ const PRIORITY_MAP = new Map([
   ['889', 94],   // Jio Sports HD
   ['875', 93],   // Eurosport HD
   ['204', 92],   // DD Sports
-  // News Flagships
-  ['173', 100],  // Aaj Tak
-  ['177', 99],   // ABP News India
-  ['235', 98],   // India TV
-  ['258', 97],   // NDTV India
-  ['231', 96],   // News 18 India
-  ['504', 95],   // Zee News
-  ['1403', 94],  // Republic Bharat
-  ['203', 93],   // DD News
-  ['255', 92],   // NDTV 24x7
-  ['383', 91],   // Times NOW
-  ['493', 90],   // India Today
-  ['492', 89],   // CNN NEWS18
-  ['143', 88],   // CNBC TV18 Prime
-  ['193', 87],   // CNN
-  // English Movies / Global Playable
-  ['151', 99],   // Movies Now HD
-  ['477', 98],   // MN+ HD
-  ['877', 97],   // MNX HD
-  ['1401', 96],  // Romedy Now
-  // Infotainment
-  ['3444', 100], // Discovery HD Hindi
-  ['3451', 99],  // Animal Planet HD Hindi
-  ['146', 98],   // History TV18 HD
-  ['463', 97],   // Discovery HD English
-  ['1332', 96],  // Nat Geo Wild HD
-  ['286', 95],   // Animal Planet HD English
-  ['164', 94],   // Travelxp HD
-  // Music
-  ['1145', 100], // MTV HD
-  ['587', 99],   // 9XM
-  ['183', 98],   // B4U Music
-  ['440', 97],   // 9X Jalwa
-  ['585', 96],   // Zing
-  ['592', 95],   // ZOOM
 ]);
 
-// Name-based priority rankings so flagship Indian channels appear first on all servers (even when tvg-id differs)
+// Name-based priority rankings
 const NAME_PRIORITY_RULES = [
+  // Telugu priority rules
+  [/\b(?:star\s*)?maa\s*tv\b/i, 100],
+  [/\bgemini\s*tv\b/i, 99],
+  [/\bzee\s*telugu\b/i, 98],
+  [/\betv\s*telugu\b|\betv\s*hd\b/i, 97],
+  [/\b(?:star\s*)?maa\s*movies\b/i, 96],
+  [/\bgemini\s*movies\b/i, 95],
+  [/\bzee\s*cinemalu\b/i, 94],
+  [/\betv\s*cinema\b/i, 93],
+  [/\b(?:star\s*)?maa\s*music\b/i, 92],
+  [/\bgemini\s*music\b/i, 91],
+  [/\btv9\s*telugu\b/i, 90],
+  [/\bntv\s*news\b|\bntv\s*telugu\b/i, 89],
+  [/\babn\s*andhra\b/i, 88],
+  [/\bsakshi\s*tv\b/i, 87],
+  [/\bv6\s*news\b/i, 86],
+  [/\bbhakti\s*tv\b/i, 95],
+  [/\bsvbc\b/i, 94],
+
+  // Hindi priority rules
   [/\bstar plus\b/i, 100],
   [/\b(?:aapka )?colors\b(?!.*cineplex)(?!.*rishtey)(?!.*infinity)/i, 99],
   [/\b(?:set|sony tv|sony entertainment)\b/i, 98],
@@ -201,17 +179,13 @@ const NAME_PRIORITY_RULES = [
   [/\b(?:sony )?sab\b/i, 96],
   [/\bstar bharat\b/i, 95],
   [/\b(?:&|and)\s*tv\b/i, 94],
-  [/\bdd national\b/i, 92],
-  [/\bdangal\b(?!\s*2)/i, 91],
-  [/\bcolors rishtey\b/i, 90],
-  [/\bstar utsav\b(?!\s*movies)/i, 89],
   [/\bstar gold\b(?!\s*(?:2|select|romance|thrills))/i, 100],
   [/\bzee cinema\b/i, 99],
   [/\bcolors cineplex\b(?!\s*(?:bollywood|superhit))/i, 98],
   [/\b(?:&|and)\s*pictures\b/i, 97],
   [/\bsony max\b(?!\s*2)/i, 97],
-  [/\bgoldmines\b(?!\s*(?:2|bollywood|action|movies))/i, 93],
-  [/\bb4u movies\b/i, 88],
+
+  // Odia priority rules
   [/\btarang\b(?!\s*music)/i, 100],
   [/\bzee sarthak\b/i, 99],
   [/\bstar kiran\b/i, 98],
@@ -220,40 +194,12 @@ const NAME_PRIORITY_RULES = [
   [/\balankar\b/i, 95],
   [/\btarang music\b/i, 94],
   [/\bprarthana\b/i, 93],
-  [/\bkanak news\b/i, 90],
-  [/\bnews\s*18 odi/i, 89],
-  [/\bkalinga tv\b/i, 88],
-  [/\bcartoon network\b/i, 100],
-  [/\bpogo\b/i, 98],
-  [/\bnick(?:elodeon)?\b(?!\s*jr)/i, 97],
-  [/\bdisney channel\b|\bdisney tv\b/i, 96],
-  [/\bhungama\b/i, 95],
-  [/\bdiscovery kids\b/i, 92],
-  [/\bsonic\b/i, 92],
-  [/\bsony yay\b/i, 91],
-  [/\baaj tak\b/i, 100],
-  [/\babp news\b/i, 99],
-  [/\bindia tv\b/i, 98],
-  [/\bndtv india\b/i, 97],
-  [/\bnews\s*18 india\b/i, 96],
-  [/\bzee news\b/i, 95],
-  [/\brepublic bharat\b/i, 94],
+
+  // Sports & News
   [/\bstar sports 1 hindi\b/i, 100],
   [/\bstar sports 1\b/i, 99],
-  [/\bstar sports 2\b/i, 98],
-  [/\bdd sports\b/i, 92],
-  [/\bmtv\b/i, 100],
-  [/\b9xm\b/i, 99],
-  [/\bb4u music\b/i, 98],
-  [/\b9x jalwa\b/i, 97],
-  [/\bzing\b/i, 96],
-  [/\bzoom\b/i, 95],
-  [/\baastha\b/i, 100],
-  [/\bsanskar\b/i, 99],
-  [/\bdiscovery\b(?!\s*kids)/i, 98],
-  [/\banimal planet\b/i, 97],
-  [/\bhistory tv/i, 96],
-  [/\bnat geo\b|\bnational geographic\b/i, 95],
+  [/\baaj tak\b/i, 100],
+  [/\babp news\b/i, 99],
 ];
 
 function getPriorityByName(name) {
@@ -272,31 +218,40 @@ function stripGroupPrefix(rawGroup) {
 
 function cleanChannelTitle(title) {
   let clean = (title || '').trim();
-  // Strip redundant Stalker portal language prefixes like "ODIA | ZEE SARTHAK TV" or "HINDI | STAR PLUS"
-  clean = clean.replace(/^(?:ODIA|ODITVA|HINDI)\s*\|\s*/i, '').trim();
-  // Clean trailing dots from NW18 mirror entries like "News18 Odia."
+  clean = clean.replace(/^(?:ODIA|ODITVA|HINDI|TELUGU)\s*\|\s*/i, '').trim();
   if (clean.endsWith('.') && !clean.endsWith('Jr.')) {
     clean = clean.replace(/\.+$/, '').trim() + ' (Alt)';
   }
   return clean;
 }
 
+// Foreign Stalker group prefixes (Indian regional groups like telugu, tamil, etc. REMOVED from here)
 const EXCLUDED_STALKER_GROUP_PREFIXES = new Set([
-  'afghani', 'africa', 'albanian', 'arabic', 'bengali', 'bhojpuri', 'caribbean',
-  'ex-yu', 'french', 'german', 'greek', 'gujarati', 'hungarian', 'iran',
-  'italian', 'kannada', 'malayalam', 'mandarin', 'marathi', 'nepali', 'polish',
-  'portuguese', 'punjabi', 'romanian', 'russian', 'sinhala', 'spanish', 'tamil',
-  'telugu', 'turkish', 'urdu',
+  'afghani', 'africa', 'albania', 'albanian', 'arabic', 'argentina', 'armenian', 'australia',
+  'austria', 'azerbaijan', 'belgium', 'bolivia', 'bosnia', 'brazil', 'bulgaria', 'canada',
+  'caribbean', 'chile', 'china', 'colombia', 'costa rica', 'croatia', 'cuba', 'cyprus', 'czech',
+  'denmark', 'dominican', 'dutch', 'ecuador', 'el salvador', 'estonia', 'ex-yu', 'finland',
+  'france', 'french', 'georgia', 'german', 'germany', 'greece', 'greek', 'guatemala', 'honduras',
+  'hungarian', 'hungary', 'indonesia', 'iran', 'iraq', 'israel', 'italian', 'italy', 'japan',
+  'kazakhstan', 'korea', 'kurdish', 'latino', 'latvia', 'lebanon', 'lithuania', 'malaysia',
+  'mandarin', 'mexico', 'nepali', 'netherlands', 'new zealand', 'nicaragua', 'norway', 'panama',
+  'paraguay', 'peru', 'philippines', 'poland', 'polish', 'portugal', 'portuguese', 'puerto rico',
+  'romania', 'romanian', 'russia', 'russian', 'scandinavia', 'serbia', 'sinhala', 'slovakia',
+  'slovenia', 'somalia', 'spain', 'spanish', 'sweden', 'switzerland', 'taiwan', 'thailand',
+  'turkey', 'turkish', 'uk', 'ukraine', 'uruguay', 'usa', 'usa regional', 'venezuela', 'vietnam'
 ]);
 
-const EXCLUDED_ENGLISH_SUBGROUPS = new Set([
-  'usa regional', 'uk', 'usa', 'canada', 'australia', 'new zealand', 'christmas',
-  '24x7 actors', '24x7 classic series', '24x7 ott series',
-]);
+// Non-Indian country domain extensions in tvg-id
+const NON_INDIAN_TVG_ID_REGEX = /\.(es|pt|br|fr|de|it|ru|ua|pl|ro|tr|gr|nl|be|ch|at|se|no|dk|fi|cz|sk|hu|bg|hr|rs|si|ba|mk|al|jp|kr|cn|tw|hk|th|vn|id|ph|my|ae|sa|eg|ir|iq|pk|bd|np|lk|mx|ar|co|cl|pe|ve|ec|gt|cu|do|bo|py|uy|us|ca|au|nz)(\b|@)/i;
 
-const ALLOWED_SPORTS_SUBGROUPS = new Set([
-  'cricket', 'cricket replay',
-]);
+// Regex for Portuguese, Spanish, Latin American, and Foreign European channels
+const FOREIGN_CHANNEL_REGEX = /\b(rtp\s*\d*|sic\s*\w*|tvi\s*\w*|globo|record\s*tv|bandeirantes|sbt|canal brasil|telecine|sport tv|benfica|porto canal|antena 3|la 1|la 2|cuatro|telecinco|la sexta|rtve|movistar|telemundo|univision|azteca|televisa|canal sur|las estrellas|trece|cazavision|toros|tve|clarovideo|win sports|caracol|rcn|directv|dsports|espn brasil|combate|premiere|novelas|telenovela|telefe|eltrece|argentina|mexico|colombia|chile|peru|ecuador|venezuela|brasil|brazil|portugal|espana|spain|italiano|rai \d|mediaset|france \d|m6|tf1|canal\+|zdf|ard|das erste|wdr|rtl\b|sat\.1|prosieben|npo \d|vrt|rtbf|tvp \d|polsat|pro tv|ert \d|mega tv|skai|star channel greece|atv\b|show tv|kanal d|star tv turkey|trt \d|al arabiya|al jazeera arabic|mbc \d|rotana|dubai tv|cctv|cgtn|nhk world|arirang|kbs world|russia today|rt news|1tv ru|rossiya|match tv|fox news|fox business|fox sports|c span|cp24|ctv news|bnn bloomberg|cbs news|abc news|cheddar news|sky sports news|espn \d|nhl|nfl|nba|mlb|ncaa|wnba|dazn|bein|fubo|peacock|bally|triller|semillitas|plim plim|game toon|ultra kids|fastway|desi junction)\b/i;
+
+// Positive match for Indian & National channels
+const INDIAN_CHANNEL_REGEX = /\b(star|colors|zee|sony|set\b|sab tv|aaj tak|abp|ndtv|republic|india tv|india news|news\s*18|news nation|news 24|dd |doordarshan|sansad|dangal|anmol|b4u|goldmines|shemaroo|big magic|epic\b|nazara|pogo|cartoon network|hungama|nick|disney|discovery|animal planet|history tv|nat geo|national geographic|travelxp|mtv|9xm|9x|zing|zoom|mastiii|e24|music india|showbox|aastha|sanskar|satsang|sadhna|bhakti|shri|ishwar|jinvani|divya|vedic|hare krsna|sanatan|sai|amrit|peace of mind|maha movie|manoranjan|filmy|bollywood|bolly|hindi|india|bharat|desh|hindustan|samachar|khabar|cnbc|et now|times now|mirror now|wion|bigg boss|kapil|taarak|cid|crime patrol|tarang|sarthak|kalinga|kanak|prameya|nandighosha|argus|badakhabar|sidharth|alankar|prarthana|otv|mbc|odisha|odia|oriya|maa tv|gemini|etv|sakshi|ntv|tv9|v6 news|10tv|t news|bhakti tv|svbc|swayam prabha|pm e vidya)\b/i;
+
+// Approved Indian & National English channels
+const INDIAN_ENGLISH_CHANNELS = /\b(bbc world|bbc news|cnn|cnbc tv18|et now|times now|mirror now|india today|wion|al jazeera|news x|newsx|dw\b|euro news|channel news asia|bloomberg|yahoo finance|firstpost|toi global|republic tv|movies now|mn\+|mnx|romedy|hbo|star movies|sony pix|colors infinity|lionsgate|travelxp|luxe tv|stingray|qello|docubay|inwild|intravel|journy|red bull|brave tv|eurosport|animax|disney international|good times|pocket films|nat geo|nick junior|nick jr|nick hd\+|investigation discovery english|ftv hd|wild earth|sky sports cricket|willow)\b/i;
 
 function detectLanguage(id, title, cleanGroup, innerUrl = '') {
   const tl = title.toLowerCase();
@@ -304,193 +259,92 @@ function detectLanguage(id, title, cleanGroup, innerUrl = '') {
   const idl = String(id || '').toLowerCase();
   const urlLower = String(innerUrl || '').toLowerCase();
 
-  // 0. Stalker portal "GROUP | SUBGROUP" prefix detection (used in S2)
+  // 0. Country domain check in tvg-id
+  if (NON_INDIAN_TVG_ID_REGEX.test(idl) && !idl.endsWith('.in') && !/@(hindi|odia|telugu|english)\b/i.test(idl)) {
+    return 'Foreign';
+  }
+
+  // 1. Explicit Odia detection
+  if (
+    ODIA_IDS.has(id) ||
+    gl === 'odia' ||
+    /@odia\b/i.test(idl) ||
+    /\b(odia|oriya|odisha|orissa|oditva|tarang|sarthak|kalinga|zee kalinga|kanak news|prameya|nandighosha|argus news|badakhabar|naxatra|smbc insight|sidharth|star kiran|alankar|prarthana life|prarthana|otv|mbc|jay jagannath)\b/i.test(title)
+  ) {
+    return 'Odia';
+  }
+
+  // 2. Explicit Telugu detection
+  if (
+    TELUGU_IDS.has(id) ||
+    gl === 'telugu' ||
+    /@telugu\b/i.test(idl) ||
+    /\b(telugu|etv\b|gemini|maa tv|star maa|sakshi|tv9 telugu|ntv\b|ntv news|dd yadagiri|dd saptagiri|bhakti tv|svbc|v6 news|t news|10tv|abn andhra|mahaa news|raj news telugu|cvr news|hmtv|vanitha|zee cinemalu|etv plus|etv cinema|etv life|etv andhra|etv telangana|gemini movies|gemini music|gemini comedy|gemini life|star maa movies|star maa gold|star maa music)\b/i.test(tl)
+  ) {
+    return 'Telugu';
+  }
+
+  // 3. Stalker portal "GROUP | SUBGROUP" prefix detection
   if (gl.includes('|')) {
-    const [prefixRaw, subRaw = ''] = gl.split('|').map((s) => s.trim());
+    const [prefixRaw] = gl.split('|').map((s) => s.trim());
     if (prefixRaw === 'odia' || prefixRaw === 'oditva') return 'Odia';
+    if (prefixRaw === 'telugu') return 'Telugu';
     if (prefixRaw === 'hindi') {
-      // Check if an explicit regional token is embedded inside a Hindi group
-      if (/\b(tamil|telugu|malayalam|kannada|bengali|marathi|gujarati|punjabi|bhojpuri|urdu|nepali)\b/i.test(tl)) {
+      if (/\b(tamil|malayalam|kannada|bengali|marathi|gujarati|punjabi|bhojpuri|urdu)\b/i.test(tl)) {
         return 'Regional';
       }
       return 'Hindi';
     }
-    if (EXCLUDED_STALKER_GROUP_PREFIXES.has(prefixRaw)) return 'Regional';
-    if (prefixRaw === 'religious' && subRaw === 'islam') return 'Foreign';
+    if (EXCLUDED_STALKER_GROUP_PREFIXES.has(prefixRaw)) return 'Foreign';
     if (prefixRaw === 'english') {
-      if (EXCLUDED_ENGLISH_SUBGROUPS.has(subRaw)) return 'Foreign';
-      if (/\b(french|spanish|german|portuguese|italian|polish|lebanon|polska|arabic|turkish)\b/i.test(tl)) {
-        return 'Foreign';
-      }
-      if (/\b(uk|usa|canada|australia|nz)\b/i.test(tl) && !/\b(india|hindi|sony|star|zee|colors|discovery|nat geo|history|animal planet|cartoon network|pogo|nick|disney|cnbc|ndtv|wion|times now|bbc|cnn)\b/i.test(tl)) {
-        return 'Foreign';
-      }
-      return 'English';
+      if (FOREIGN_CHANNEL_REGEX.test(tl)) return 'Foreign';
+      if (INDIAN_ENGLISH_CHANNELS.test(tl) || INDIAN_CHANNEL_REGEX.test(tl)) return 'English';
+      return 'Foreign';
     }
     if (prefixRaw === 'sports') {
-      if (/\b(tamil|telugu|malayalam|kannada|bengali|marathi|punjabi)\b/i.test(tl)) return 'Regional';
       if (/\bhindi\b/i.test(tl)) return 'Hindi';
-      if (
-        ALLOWED_SPORTS_SUBGROUPS.has(subRaw) ||
-        /\b(star sports|sony sports|sony ten|sony six|jio sports|dd sports|eurosport|willow|cricket|india)\b/i.test(tl)
-      ) {
+      if (/\btelugu\b/i.test(tl)) return 'Telugu';
+      if (/\b(star sports|sony sports|sony ten|sony six|jio sports|dd sports|eurosport|willow|cricket|india)\b/i.test(tl)) {
         return 'English';
       }
       return 'Foreign';
     }
   }
 
-  // 0b. Explicit tvg-id language tags from iptv-org (e.g. WOWKidz.in@Hindi, @Tamil, @Nepal)
-  if (/@odia\b/i.test(idl)) return 'Odia';
-  if (/@hindi\b/i.test(idl)) return 'Hindi';
-  if (/@english\b/i.test(idl)) return 'English';
-  if (/@(tamil|telugu|malayalam|kannada|bengali|marathi|gujarati|punjabi|bhojpuri|assamese|urdu|konkani|manipuri|kashmiri|sindhi|maithili|santali)\b/i.test(idl)) {
-    return 'Regional';
-  }
-  if (/@(nepal|nepali|bangladesh|pakistan|srilanka|bhutan)\b/i.test(idl)) return 'Foreign';
+  // 4. Reject foreign
+  if (FOREIGN_CHANNEL_REGEX.test(tl)) return 'Foreign';
+  if (/\|\s*(?:uk|usa|us|ca|au|nz|de|fr|es|it|pt|br|tr|al|pl|ro|ru|gr|nl|ar|af|ir|pk|bd|np|bk)\b/i.test(tl)) return 'Foreign';
+  if (/\b(?:hd usa|hd uk|usa hd|uk hd|spain|portugal|brasil|brazil|latino|mexico|argentina|france|deutsch|italia)\b/i.test(tl)) return 'Foreign';
 
-  // 1. Explicit Odia detection first
-  if (
-    ODIA_IDS.has(id) ||
-    gl === 'odia' ||
-    /\b(odia|oriya|odisha|orissa|oditva|tarang|sarthak|kalinga|zee kalinga|kanak news|prameya|nandighosha|argus news|badakhabar|naxatra|smbc insight|sidharth|star kiran|alankar|prarthana life|prarthana|otv|mbc|jay jagannath)\b/i.test(title)
-  ) {
-    return 'Odia';
-  }
-
-  // 2. Explicit regional Indian & foreign language exclusion
-  if (
-    /\b(tamil|tamilan|sun tv|vijay|kalaignar|jaya tv|puthiya|polimer|thanthi|captain|makkal|suriya tv|roja tv|roja movies|aryaa tv|isai aruvi|isaiaruvi|chithiram|dhool tv|7s music|vaanavil|suriyan|thalaa|peppers tv|raj digital|tunes 6|dd podhigai|chutti|adithya|sirippoli|seithigal|sathiyam|vendhar|k tv|ktv|murasa|vasanth)\b/i.test(tl) ||
-    gl === 'tamil'
-  ) {
-    return 'Tamil';
-  }
-  if (
-    /\b(telugu|etv|gemini|maa tv|star maa|sakshi|tv9 telugu|ntv|abn|mahaa|t sat|venkateshwar|bhakthi siri|bhakti tv|6 tv|10 tv|99tv|dd yadagiri|dd saptagiri|kushi tv|tollywood|tolly tv|vanitha|cvr|hm tv|hmtv|v6 news|t news|svbc|subhavaartha|aradhana)\b/i.test(tl) ||
-    gl === 'telugu'
-  ) {
-    return 'Telugu';
-  }
-  if (
-    /\b(malayalam|kerala|asianet|mazhavil|manorama|mathrubhumi|kaumudy|kairali|amrita|surya|flowers|reporter|24 news|kochu tv|wayanad|jeevan tv|jaihind|mediaone|janam tv|we tv|kappa tv|safari tv|shaloam|shalom|dd malayalam)\b/i.test(tl) ||
-    gl === 'malayalam'
-  ) {
-    return 'Malayalam';
-  }
-  if (
-    /\b(kannada|karnataka|udaya|suvarna|public tv|public movies|public music|tv9 kannada|kasturi|ashwaveega|janataa tv|r maxx|chintu tv|dd chandana|colors kannada|zee kannada|sirikannada|newsfirst kannada|dighvijay|vistara|ayush tv)\b/i.test(tl) ||
-    gl === 'kannada'
-  ) {
-    return 'Kannada';
-  }
-  if (
-    /\b(bengali|bangla|kolkata|tripura|abp ananda|zee bangla|star jalsha|jalsha|colors bangla|aakaash|sangeet bangla|rupashi|cine jomjomat|zillar barta|stv bangla|dd bangla|calcutta news|cn tv|r plus|tara muzic|dhoom music|ctvn|high news|enterr10 bangla|sony aath)\b/i.test(tl) ||
-    gl === 'bengali' ||
-    gl === 'bangla'
-  ) {
-    return 'Bengali';
-  }
-  if (
-    /\b(marathi|lokmat|maharashtra|zee marathi|zee talkies|zee yuva|zee chitramandir|star pravah|pravah picture|colors marathi|abp majha|saam|fakt marathi|shemaroo marathibana|9x jhakaas|sangeet marathi|sony marathi|dd sahyadri|soneri cinema|maiboli|jai maharashtra)\b/i.test(tl) ||
-    gl === 'marathi'
-  ) {
-    return 'Marathi';
-  }
-  if (
-    /\b(gujarati|gujarat|sandesh|vtv|gstv|abp asmita|colors gujarati|cnbc bazaar|salangpur|dayro|garvi gujarat|dd girnar|vande gujarat|mantavya|vr live)\b/i.test(tl) ||
-    gl === 'gujarati'
-  ) {
-    return 'Gujarati';
-  }
-  if (
-    /\b(punjabi|punjab|ptc|mh one|mh1|mh 1|chardikla|pitara|pitaara|gtc punjabi|punjabi shorts|9x tashan|balle balle|tabbar hits|andy haryana|dd punjabi|7x music|only music|brit asia|global punjab|jus punjabi|hamdard)\b/i.test(tl) ||
-    gl === 'punjabi' ||
-    urlLower.includes('7xpunjabi')
-  ) {
-    return 'Punjabi';
-  }
-  if (
-    /\b(bhojpuri|bhoj|anjantv|anjan tv|mahua|dabangg|b4u bhojpuri|filamchi|zee ganga|zee biskope|epic bhojpuri|sangeet bhojpuri|oscar movies bhojpuri|passand|dd bihar)\b/i.test(tl) ||
-    gl === 'bhojpuri'
-  ) {
-    return 'Bhojpuri';
-  }
-  if (
-    /\b(assamese|assam|north east|ne bharat|prag|dy365|pratidin|jonack|rang|ramdhenu|dd arunprabha|dd north east|hornbill|assam talks|nk tv|news live)\b/i.test(tl) ||
-    gl === 'assamese'
-  ) {
-    return 'Assamese';
-  }
-  if (/\b(urdu|kashmir|gulistan|jklh|dd kashir|eemaan|tehzeeb|munsif)\b/i.test(tl) || gl === 'urdu') return 'Urdu';
-  if (gl === 'nepali' || /\bnepali|nepal\b/i.test(tl)) return 'Nepali';
-  if (gl === 'french' || /\btv5 monde\b/i.test(tl)) return 'French';
-  if (
-    /\b(nhk world|rt india|tsn \d|loveworld|lancs tv|russia today|cgtn|trt world|france 24|arirang|kbs world|spanish|portuguese|french|german|turkish|albanian|italian|polish|polska|lebanon|romanian|russian|greek|arabic|persian|afghan|somalia|nigeria|caribbean|tagalog|sinhala|mandarin|fox news|fox business|fox sports|c span|cp24|ctv news|bnn bloomberg|cbs news|abc news|abc -|cw -|cheddar news|sky news -|sky sports news|espn|nhl|nfl|nba|mlb|ncaa|wnba|dazn|bein|fubo|peacock|bally|triller|benfica|rtp |sic |utsav plus|utsav gold|utsav bharat|sony kal|cartoonito|semillitas|plim plim|game toon|ultra kids|fastway|desi junction)\b/i.test(tl) ||
-    /\|\s*(?:uk|usa|us|ca|au|nz|de|fr|es|it|pt|br|tr|al|pl|ro|ru|gr|nl|ar|af|ir|pk|bd|np|bk)\b/i.test(tl) ||
-    /\b(?:hd usa|hd uk|usa hd|uk hd|canada)\b/i.test(tl) ||
-    /\b(?:uk|usa)\s*$/i.test(tl)
-  ) {
-    return 'Foreign';
-  }
-
-  // 3. Explicit Hindi keyword in title
-  if (/\bhindi\b/i.test(tl)) return 'Hindi';
-
-  // 4. Explicit English keyword or known Indian/National English channels
-  if (
-    /\b(english|bbc world|bbc news|cnn|cnbc tv18|et now|times now|mirror now|india today|wion|al jazeera|news x|newsx|dw\b|euro news|channel news asia|bloomberg|yahoo finance|firstpost|toi global|republic tv|movies now|mn\+|mnx|romedy|hbo|star movies|sony pix|colors infinity|lionsgate|travelxp|luxe tv|stingray|qello|docubay|inwild|intravel|journy|red bull|brave tv|eurosport|pickleball|pentathlon|animax|disney international|good times|pocket films|nat geo|nick junior|nick jr|nick hd\+|investigation discovery english|ftv hd|wild earth|doraemon|shin-chan|mr bean|sky sports cricket|willow)\b/i.test(tl)
-  ) {
+  // 5. Positive Indian English match
+  if (INDIAN_ENGLISH_CHANNELS.test(tl)) {
     return 'English';
   }
 
-  // 4b. For flattened Stalker portal dumps (like snv-tv where group-title was stripped to News/Entertainment/Movies/Kids/Music/Sports),
-  // require a positive Indian/Hindi channel match rather than defaulting 9,000+ foreign channels to Hindi!
-  const isFlattenedStalker = !gl.includes('|') && urlLower.includes('streamunlimitedportal');
-  if (isFlattenedStalker) {
-    if (
-      /\b(star plus|star bharat|star gold|star utsav|star sports|colors|set\b|sony|sab tv|zee|aaj tak|abp|ndtv|republic|india tv|india news|news\s*18|news nation|news 24|dd |doordarshan|sansad|dangal|anmol|b4u|goldmines|shemaroo|big magic|epic\b|nazara|pogo|cartoon network|hungama|nick|disney|discovery|animal planet|history tv|nat geo|travelxp|mtv|9xm|9x |zing|zoom|mastiii|e\s*24|music india|showbox|aastha|sanskar|satsang|sadhna|bhakti|shri |ishwar|jinvani|divya|vedic|hare krsna|sanatan|sai |amrit|peace of mind|maha movie|manoranjan|filmy|bollywood|bolly|hindi|india|bharat|desh|hindustan|samachar|khabar|cnbc awaaz|cnbc tv18|et now|times now|mirror now|wion|bigg boss|kapil|taarak|cid|crime patrol)\b/i.test(tl)
-    ) {
-      if (/\b(cnbc tv18|et now|times now|mirror now|india today|wion|ndtv 24|cnn|bbc|discovery|animal planet|history|nat geo|movies now|mn\+|mnx|romedy|sony pix|star movies|hbo|star sports 1 english|star sports 2|star sports select|eurosport|sky sports cricket|willow|disney international|nick jr)\b/i.test(tl) && !/\bhindi\b/i.test(tl)) {
-        return 'English';
-      }
-      return 'Hindi';
-    }
-    return 'Foreign';
+  // 6. Positive Hindi match
+  if (/\bhindi\b/i.test(tl) || /@hindi\b/i.test(idl)) {
+    return 'Hindi';
   }
 
-  // 5. Known Hindi-language groups
-  if (['entertainment', 'movies', 'kids', 'devotional', 'religious', 'news', 'music', 'infotainment', 'documentary', 'business', 'business news', 'general', 'comedy', 'family', 'classic', 'culture', 'education', 'educational', 'legislative'].includes(gl)) {
-    if (gl.includes('business') && /cnbc tv18|et now|ndtv profit|bloomberg/i.test(tl)) return 'English';
-    if (gl === 'sports') {
-      if (/hindi/i.test(tl)) return 'Hindi';
-      if (/dd sports/i.test(tl)) return 'Hindi';
+  if (INDIAN_CHANNEL_REGEX.test(tl)) {
+    if (/\b(cnbc tv18|et now|times now|mirror now|india today|wion|ndtv 24|cnn|bbc|discovery|animal planet|history|nat geo|movies now|mn\+|mnx|romedy|sony pix|star movies|star sports 1 english|star sports 2|star sports select|eurosport|willow|disney international|nick jr)\b/i.test(tl)) {
       return 'English';
     }
     return 'Hindi';
   }
 
-  if (gl === 'english') {
-    if (/pm e vidya|swayam prabha/i.test(tl)) return 'Hindi';
-    if (/bhakti|adhya/i.test(tl)) return 'Hindi';
-    return 'English';
-  }
-
-  // 6. Unknown / General group heuristic -> Hindi vs English
-  if (
-    /\b(cnbc awaaz|news18 india|news18 mp|news18 up|news18 bihar|news18 rajasthan|shemaroo|bolly|bollywood|shark tank|amar ujala|hind24|national today|mp today|rashtriya|kadak|nazara|swastik|sanatan|manas bhakti|shri shyam|aagaaz|awaaz india|zb |epic tv|superfine films|brio tv|godlywood|aaryaa|aaj tak|aaj ki khabar|dd national|dd news|colors|star plus|star bharat|zee tv|sony sab|sony max|dangal|anmol)\b/i.test(tl)
-  ) {
+  // 7. JioTV Numeric ID check (Server 1 channels)
+  if (/^\d{1,4}$/.test(id) && Number(id) < 4000) {
     return 'Hindi';
   }
 
-  if (/\b(news|tv|india|bharat|times|nation|khabar)\b/i.test(tl)) return 'Hindi';
-
-  return 'English';
+  // 8. STRICT FALLBACK
+  return 'Foreign';
 }
 
 function detectGenre(id, title, cleanGroup) {
   const tl = title.toLowerCase();
   const gl = cleanGroup.toLowerCase();
-  // Support both "Movies;Music" and Stalker "HINDI | 24X7 MOVIES"
   const groupTokens = gl
     .split(/[;|]/)
     .map((s) => s.trim())
@@ -509,7 +363,7 @@ function detectGenre(id, title, cleanGroup) {
   if (
     DEVOTIONAL_IDS.has(id) ||
     hasGroup('devotional', 'religious') ||
-    /\b(aastha|sanskar|bhakti|bhakthi|satsang|sadhna\b|prarthana|jinvani|ishwar|paras tv|dharma|dharm|darshan|divya|vedic|hare krsna|sanatan|sai leela|santvani|iskcon|amritwani|peace of mind|atmadarshan|sharnam|soham|nimbark|manav dharam|amarnathji|kripa tv|adhyatma|salangpur|shri shyam|godlywood|gospel|loveworld|angel tv|swastik tv|aadinath|aaseervatham|jay jagannath|bhajan)\b/i.test(tl)
+    /\b(aastha|sanskar|bhakti|bhakthi|bhakti tv|svbc|satsang|sadhna\b|prarthana|jinvani|ishwar|paras tv|dharma|dharm|darshan|divya|vedic|hare krsna|sanatan|sai leela|santvani|iskcon|amritwani|peace of mind|atmadarshan|sharnam|soham|nimbark|manav dharam|amarnathji|kripa tv|adhyatma|salangpur|shri shyam|godlywood|gospel|loveworld|angel tv|swastik tv|aadinath|aaseervatham|jay jagannath|bhajan)\b/i.test(tl)
   ) {
     return 'Devotional';
   }
@@ -517,70 +371,46 @@ function detectGenre(id, title, cleanGroup) {
   // 3. Sports
   if (
     hasGroup('sports', 'cricket', 'cricket replay') ||
-    /\b(star sports|jio sports|dd sports|eurosport|sports|jiogames|mi tv|brave tv|red bull|lancs tv|pickleball|pentathlon|ten sports|sony ten|sony six|sky sports cricket|fox sports|willow|cric \d)\b/i.test(tl)
+    /\b(star sports|jio sports|dd sports|eurosport|sports|jiogames|mi tv|brave tv|red bull|lancs tv|pickleball|pentathlon|ten sports|sony ten|sony six|sky sports cricket|willow|cric \d)\b/i.test(tl)
   ) {
     return 'Sports';
   }
 
-  // 4. Educational
-  if (
-    hasGroup('educational', 'education') ||
-    /\b(pm e vidya|swayam prabha|gyandarshan|t sat nipuna|t sat vidya|vande gujarat|kalvi|kite victers)\b/i.test(tl)
-  ) {
-    return 'Educational';
-  }
-
-  // 5. Infotainment / Documentary
-  if (
-    hasGroup('infotainment', 'documentary', '24x7 documentary', 'science') ||
-    /\b(discovery(?! kids)|animal planet|history|nat geo|national geographic|investigation discovery|docubay|inwild|intravel|travelxp|epic tv|epic bhojpuri|tlc|science|turbo)\b/i.test(tl)
-  ) {
-    return 'Infotainment';
-  }
-
-  // 6. Lifestyle
-  if (
-    hasGroup('lifestyle', 'cooking', 'travel') ||
-    /\b(luxe tv|good times|journy|zenlife|naturescape|holidaycapes|cozy cafe|the spa|fashion|food food|living foodz|zee zest|ftv hd)\b/i.test(tl)
-  ) {
-    return 'Lifestyle';
-  }
-
-  // 7. Business News
-  if (
-    hasGroup('business', 'business news') ||
-    /\b(cnbc|et now|ndtv profit|bloomberg|yahoo finance|zee business)\b/i.test(tl)
-  ) {
-    return 'Business';
-  }
-
-  // 8. News
+  // 4. News
   if (
     hasGroup('news') ||
-    /\b(news\d*|aaj tak|abp |india tv|india today|ndtv|republic|times now|mirror now|wion|al jazeera|cnn|bbc|dw\b|firstpost|sansad|samachar|khabar|prathamkhabar|otv|odisha tv|kanak|prameya|kalinga tv|zee kalinga|nandighosha|argus|badakhabar|naxatra|smbc insight|mbc\b|headlines|barta|amar ujala|hind24|mp today|rashtriya|nation update|rajya 24|kbc news|taaza|sudarshan|ibc24|good news today|india ahead|toi global|raatdin|ashwaveega|janataa tv|pradesh24|newz room|ne bharat|aagaaz times|mirror media|awaaz india|guarantee|4tv|6 tv|10 tv|99tv)\b/i.test(tl)
+    /\b(news\d*|aaj tak|abp |india tv|india today|ndtv|republic|times now|mirror now|wion|al jazeera|cnn|bbc|dw\b|firstpost|sansad|samachar|khabar|tv9 telugu|tv9|ntv\b|abn andhra|sakshi|v6 news|t news|10tv|mahaa news|raj news|cvr news|hmtv|otv|odisha tv|kanak|prameya|kalinga tv|zee kalinga|nandighosha|argus|badakhabar|naxatra|smbc insight|mbc\b)\b/i.test(tl)
   ) {
     return 'News';
   }
 
-  // 9. Music
-  if (
-    hasGroup('music', '24x7 music') ||
-    /\b(music|mtv|9xm|9x jalwa|9x tashan|9x jhakaas|zing|zoom|e 24|e24|tarang music|filmy gaane|filmi gaane|bollyraga|stingray|qello|djazz|beats|songdew|insync|yrf music|sangeet|mastiii|showbox|zb music|dayro|hindi hits)\b/i.test(tl)
-  ) {
-    return 'Music';
-  }
-
-  // 10. Movies
+  // 5. Movies
   if (
     (hasGroup('movies', 'classic', 'cinema', '24x7 movies', 'movie channels') && !/\bentertainment\b/i.test(tl)) ||
     id === '686' ||
     id === '1957' ||
-    /\b(movies|movie|cinema|cineplex|star gold|and pictures|&pictures|and xplor|&xplor|zee talkies|zee action|zee classic|zee bollywood|b4u kadak|kadak|alankar|roja movies|mn\+|mnx|romedy|sony pix|star movies|hbo|lionsgate|bollyflix|bollygold|superfine films|pocket films|shemaroo bollywood|zb cinema|cine jomjomat|hiff movies|biskope|filamchi|udaya movies|gemini movies|k tv|surya movies|jalsha movies|zee bangla cinema|colors cineplex|goldmines|sony max|sony wah|anmol cinema|star utsav movies|maha movie|manoranjan|shubh cinema)\b/i.test(tl)
+    /\b(movies|movie|cinema|cineplex|star gold|and pictures|&pictures|and xplor|&xplor|zee talkies|zee action|zee classic|zee bollywood|b4u kadak|kadak|alankar|roja movies|mn\+|mnx|romedy|sony pix|star movies|hbo|lionsgate|bollyflix|bollygold|superfine films|pocket films|shemaroo bollywood|zb cinema|cine jomjomat|hiff movies|biskope|filamchi|udaya movies|gemini movies|star maa movies|zee cinemalu|etv cinema|colors cineplex|goldmines|sony max|sony wah|anmol cinema|star utsav movies|maha movie|manoranjan|shubh cinema)\b/i.test(tl)
   ) {
     return 'Movies';
   }
 
-  // 11. Entertainment (default for GECs, General, Comedy, Family, 24x7 Series/Actors)
+  // 6. Music
+  if (
+    hasGroup('music', '24x7 music') ||
+    /\b(music|mtv|9xm|9x jalwa|9x tashan|9x jhakaas|zing|zoom|e 24|e24|tarang music|gemini music|star maa music|filmy gaane|filmi gaane|bollyraga|stingray|qello|djazz|beats|songdew|insync|yrf music|sangeet|mastiii|showbox|zb music|dayro|hindi hits)\b/i.test(tl)
+  ) {
+    return 'Music';
+  }
+
+  // 7. Infotainment / Documentary
+  if (
+    hasGroup('infotainment', 'documentary', '24x7 documentary', 'science') ||
+    /\b(discovery(?! kids)|animal planet|history|nat geo|national geographic|investigation discovery|docubay|inwild|intravel|travelxp|epic tv|tlc|science|turbo)\b/i.test(tl)
+  ) {
+    return 'Infotainment';
+  }
+
+  // Default
   return 'Entertainment';
 }
 
@@ -591,8 +421,55 @@ function extractTokenExpiry(cookieStr) {
   return Number(m[1]) * 1000;
 }
 
+function parsePipeStreamUrl(rawInput) {
+  const input = String(rawInput || '').trim();
+  const pipeIdx = input.indexOf('|');
+  const pipeHeaders = {};
+  if (pipeIdx === -1) {
+    return { cleanUrl: input, pipeHeaders };
+  }
+
+  const cleanUrl = input.slice(0, pipeIdx).trim();
+  const paramStr = input.slice(pipeIdx + 1).trim();
+  if (!paramStr) {
+    return { cleanUrl, pipeHeaders };
+  }
+
+  const pairs = paramStr.split(/[&;]+/);
+  for (const pair of pairs) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const rawKey = pair.slice(0, eq).trim();
+    const rawVal = pair.slice(eq + 1).trim();
+    if (!rawKey || !rawVal) continue;
+    let decodedKey = rawKey;
+    let decodedVal = rawVal;
+    try {
+      decodedKey = decodeURIComponent(rawKey);
+    } catch {}
+    try {
+      decodedVal = decodeURIComponent(rawVal.replace(/\+/g, '%20'));
+    } catch {}
+    const lower = decodedKey.toLowerCase();
+    if (lower === 'user-agent' || lower === 'useragent') {
+      pipeHeaders['User-Agent'] = decodedVal;
+    } else if (lower === 'referer' || lower === 'referrer') {
+      pipeHeaders['Referer'] = decodedVal;
+    } else if (lower === 'cookie') {
+      pipeHeaders['Cookie'] = decodedVal;
+    } else if (lower === 'origin') {
+      pipeHeaders['Origin'] = decodedVal;
+    } else {
+      pipeHeaders[decodedKey] = decodedVal;
+    }
+  }
+
+  return { cleanUrl, pipeHeaders };
+}
+
 function unwrapProxyUrl(rawUrl) {
-  let current = rawUrl;
+  const { cleanUrl, pipeHeaders } = parsePipeStreamUrl(rawUrl);
+  let current = cleanUrl;
   let proxyBase = '';
   let isProxied = false;
 
@@ -610,9 +487,7 @@ function unwrapProxyUrl(rawUrl) {
           continue;
         }
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
     break;
   }
 
@@ -624,56 +499,116 @@ function unwrapProxyUrl(rawUrl) {
   }
 
   return {
-    streamUrl: rawUrl,
+    streamUrl: cleanUrl,
     innerUrl: current,
     proxyBase,
     isProxied,
     targetHost,
+    pipeHeaders,
   };
 }
 
-function normalizeHex32(val) {
-  const cleaned = String(val || '').trim().replace(/-/g, '');
-  return /^[0-9a-f]{32}$/i.test(cleaned) ? cleaned.toLowerCase() : String(val || '').trim();
+function base64UrlToHex(val) {
+  const str = String(val || '').trim();
+  if (!str) return '';
+  const cleanedHex = str.replace(/-/g, '');
+  if (/^[0-9a-f]{32}$/i.test(cleanedHex)) {
+    return cleanedHex.toLowerCase();
+  }
+  try {
+    let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4 !== 0) b64 += '=';
+    if (typeof atob === 'function') {
+      const bin = atob(b64);
+      if (bin.length === 16) {
+        let hex = '';
+        for (let i = 0; i < bin.length; i++) {
+          hex += bin.charCodeAt(i).toString(16).padStart(2, '0');
+        }
+        return hex;
+      }
+    } else if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length === 16) {
+        return buf.toString('hex').toLowerCase();
+      }
+    }
+  } catch {}
+  return str;
+}
+
+function normalizeClearKeyPart(val) {
+  return base64UrlToHex(val);
 }
 
 function parseClearKeys(licenseType, licenseKeyRaw) {
   if (!licenseKeyRaw) return null;
   const lt = String(licenseType || '').trim().toLowerCase();
-  const raw = licenseKeyRaw.trim();
+  let raw = licenseKeyRaw.trim();
   const clearKeys = {};
 
-  const hasExplicitClearKey = lt === 'clearkey';
+  const hasExplicitClearKey = lt.includes('clearkey');
   const hasHexPair = /[0-9a-f-]{32,36}\s*:\s*[0-9a-f-]{32,36}/i.test(raw);
-  if (!hasExplicitClearKey && !((!lt || lt === 'none') && hasHexPair)) {
+  const looksLikeJson = raw.startsWith('{') || raw.startsWith('[');
+  if (!hasExplicitClearKey && !((!lt || lt === 'none') && (hasHexPair || looksLikeJson))) {
     return null;
   }
 
-  // Handle single or comma-separated KID:KEY pairs
-  if (raw.includes(':')) {
-    for (const pair of raw.split(',')) {
-      const parts = pair.split(':').map((s) => s.trim());
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        clearKeys[normalizeHex32(parts[0])] = normalizeHex32(parts[1]);
+  if (!looksLikeJson && !raw.includes(':')) {
+    try {
+      let b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4 !== 0) b64 += '=';
+      const decoded =
+        typeof atob === 'function' ? atob(b64) : Buffer.from(b64, 'base64').toString('utf8');
+      if (decoded.trim().startsWith('{')) {
+        raw = decoded.trim();
       }
-    }
-  } else if (raw.startsWith('{')) {
-    // Handle JWK JSON ClearKey format if provided
+    } catch {}
+  }
+
+  if (raw.startsWith('{')) {
     try {
       const obj = JSON.parse(raw);
       if (Array.isArray(obj.keys)) {
         for (const k of obj.keys) {
           if (k?.kid && k?.k) {
-            clearKeys[k.kid] = k.k;
+            const kidHex = normalizeClearKeyPart(k.kid);
+            const keyHex = normalizeClearKeyPart(k.k);
+            if (kidHex && keyHex) clearKeys[kidHex] = keyHex;
+          }
+        }
+      } else if (obj && typeof obj === 'object') {
+        for (const [k, v] of Object.entries(obj)) {
+          if (typeof v === 'string' && k && v) {
+            clearKeys[normalizeClearKeyPart(k)] = normalizeClearKeyPart(v);
           }
         }
       }
-    } catch {
-      // ignore invalid JSON
+    } catch {}
+  } else if (raw.includes(':')) {
+    for (const pair of raw.split(',')) {
+      const colonIdx = pair.indexOf(':');
+      if (colonIdx > 0) {
+        const kid = pair.slice(0, colonIdx).trim();
+        const key = pair.slice(colonIdx + 1).trim();
+        if (kid && key) {
+          clearKeys[normalizeClearKeyPart(kid)] = normalizeClearKeyPart(key);
+        }
+      }
     }
   }
 
   return Object.keys(clearKeys).length > 0 ? clearKeys : null;
+}
+
+function detectStreamManifestType(kodiManifest, innerUrl) {
+  const km = String(kodiManifest || '').trim().toLowerCase();
+  if (km === 'mpd' || km === 'dash') return 'mpd';
+  if (km === 'hls') return 'hls';
+  const url = String(innerUrl || '');
+  if (/\.mpd(\?|#|$)/i.test(url) || /\/dash\//i.test(url)) return 'mpd';
+  if (/\.(mp4|mkv|webm|mov|avi|flv)(\?|#|$)/i.test(url)) return 'direct';
+  return 'hls';
 }
 
 function buildDrmConfig(clearKeys) {
@@ -690,10 +625,6 @@ function buildDrmConfig(clearKeys) {
   };
 }
 
-/**
- * Parse a single raw M3U text into normalized Channel items + tokenExpiry.
- * Filters to clean Indian Hindi, Odia, and National English channels by default.
- */
 export function parseM3URaw(rawText, options = {}) {
   const { includeAllLanguages = false } = options;
   const lines = rawText.split(/\r?\n/);
@@ -725,6 +656,7 @@ export function parseM3URaw(rawText, options = {}) {
         userAgent: uaAttrMatch?.[1] || '',
         referrer: refAttrMatch?.[1] || '',
         cookie: '',
+        headers: {},
       };
     } else if (cur && line.startsWith('#KODIPROP:')) {
       const kv = line.slice('#KODIPROP:'.length);
@@ -744,10 +676,18 @@ export function parseM3URaw(rawText, options = {}) {
     } else if (cur && line.startsWith('#EXTHTTP:')) {
       try {
         const obj = JSON.parse(line.slice('#EXTHTTP:'.length));
-        if (obj.cookie) cur.cookie = obj.cookie;
-      } catch {
-        // ignore malformed EXTHTTP
-      }
+        if (obj && typeof obj === 'object') {
+          for (const [hk, hv] of Object.entries(obj)) {
+            if (typeof hv !== 'string' || !hv.trim()) continue;
+            const val = hv.trim();
+            const lower = hk.toLowerCase();
+            if (lower === 'cookie') cur.cookie = val;
+            else if (lower === 'user-agent') cur.userAgent = val;
+            else if (lower === 'referer' || lower === 'referrer') cur.referrer = val;
+            else cur.headers[hk] = val;
+          }
+        }
+      } catch {}
     } else if (cur && !line.startsWith('#')) {
       const cleanGroup = stripGroupPrefix(cur.rawGroup);
       const name = cleanChannelTitle(cur.rawName);
@@ -759,28 +699,32 @@ export function parseM3URaw(rawText, options = {}) {
         /\[geo-blocked\]/i.test(rawTrim);
 
       const urlInfo = unwrapProxyUrl(line);
-      // Skip raw Tvheadend /stream/channelid/ MPEG-TS URLs that browsers/Shaka cannot decode
       const isRawTsStream = /\/stream\/channelid\//i.test(urlInfo.innerUrl);
+
+      const mergedHeaders = { ...cur.headers };
+      for (const [pk, pv] of Object.entries(urlInfo.pipeHeaders || {})) {
+        const pl = pk.toLowerCase();
+        if (pl === 'user-agent' && !cur.userAgent) cur.userAgent = pv;
+        else if ((pl === 'referer' || pl === 'referrer') && !cur.referrer) cur.referrer = pv;
+        else if (pl === 'cookie' && !cur.cookie) cur.cookie = pv;
+        else if (pl !== 'user-agent' && pl !== 'referer' && pl !== 'referrer' && pl !== 'cookie') {
+          mergedHeaders[pk] = pv;
+        }
+      }
 
       const language = detectLanguage(cur.id, cur.rawName, cleanGroup, urlInfo.innerUrl);
       const languageAllowed = includeAllLanguages || ALLOWED_LANGUAGES.has(language);
       const genre = detectGenre(cur.id, cur.rawName, cleanGroup);
       const isHD = /\b(HD\+?|FHD|4K|UHD|1080p|720p)\b/i.test(cur.rawName);
 
-      // Parse ClearKey KID:KEY (single or comma-separated multi-key)
       const rawLicenseType = cur.kodiprop['inputstream.adaptive.license_type'] || 'none';
       const licenseKeyRaw = cur.kodiprop['inputstream.adaptive.license_key'] || '';
       const clearKeys = parseClearKeys(rawLicenseType, licenseKeyRaw);
       const drm = buildDrmConfig(clearKeys);
       const licenseType = drm ? 'clearkey' : rawLicenseType;
 
-      // Only treat as MPD if explicitly specified by KODIPROP or .mpd URL; default IPTV/redirect URLs to HLS
-      const kodiManifest = (cur.kodiprop['inputstream.adaptive.manifest_type'] || '').toLowerCase();
-      const manifestType = kodiManifest
-        ? kodiManifest
-        : /\.mpd(\?|#|$)/i.test(urlInfo.innerUrl)
-          ? 'mpd'
-          : 'hls';
+      const kodiManifest = cur.kodiprop['inputstream.adaptive.manifest_type'] || '';
+      const manifestType = detectStreamManifestType(kodiManifest, urlInfo.innerUrl);
 
       const tokenExpiry = extractTokenExpiry(cur.cookie);
       if (tokenExpiry && (!globalTokenExpiry || tokenExpiry < globalTokenExpiry)) {
@@ -811,6 +755,7 @@ export function parseM3URaw(rawText, options = {}) {
           cookie: cur.cookie,
           userAgent: cur.userAgent,
           referrer: cur.referrer,
+          ...(Object.keys(mergedHeaders).length > 0 ? { headers: mergedHeaders } : {}),
           streamUrl: urlInfo.streamUrl,
           innerUrl: urlInfo.innerUrl,
           proxyBase: urlInfo.proxyBase,
@@ -828,10 +773,6 @@ export function parseM3URaw(rawText, options = {}) {
   };
 }
 
-/**
- * Merge channels from one or multiple parsed playlists, deduplicating exact stream URLs,
- * guaranteeing unique channel IDs/keys, merging categories, and sorting cleanly.
- */
 export function mergeParsedPlaylists(parsedResults) {
   const merged = [];
   const seenUrls = new Set();
@@ -854,8 +795,6 @@ export function mergeParsedPlaylists(parsedResults) {
       if (!urlKey || seenUrls.has(urlKey)) continue;
       seenUrls.add(urlKey);
 
-      // Preserve original tvg-id whenever unique (keeps XMLTV/JioTV EPG matches intact);
-      // disambiguate any collision across or within playlists so React keys & lookups never clash.
       let uniqueId = String(ch.id || '').trim() || `ch_${srcIdx + 1}_${merged.length + 1}`;
       if (usedIds.has(uniqueId)) {
         let suffix = 2;
@@ -874,14 +813,12 @@ export function mergeParsedPlaylists(parsedResults) {
     }
   }
 
-  // Sort channels by priority descending, then HD, then alphabetical
   merged.sort((a, b) => {
     if (b.priority !== a.priority) return b.priority - a.priority;
     if (a.isHD !== b.isHD) return a.isHD ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
 
-  // Compute merged summary stats across all combined playlists
   const byLanguage = {};
   const byGenre = {};
   for (const ch of merged) {
@@ -898,9 +835,6 @@ export function mergeParsedPlaylists(parsedResults) {
   };
 }
 
-/**
- * Parse a single M3U playlist (kept 100% backwards compatible).
- */
 export function parseM3U(rawText) {
   return mergeParsedPlaylists([parseM3URaw(rawText)]);
 }

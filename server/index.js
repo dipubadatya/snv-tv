@@ -164,6 +164,169 @@ function resolveHlsPlaylistUrls(m3u8Text, baseUrl) {
     .join('\n');
 }
 
+const PLAYLIST_PROXY_BUILDERS = [
+  (target) => target,
+  (target) => `https://corsproxy.io/?url=${encodeURIComponent(target)}`,
+  (target) => `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`,
+];
+
+async function fetchTextWithCorsFallback(targetUrl, timeoutMs = 20000) {
+  let lastErr = null;
+  for (let i = 0; i < PLAYLIST_PROXY_BUILDERS.length; i++) {
+    const fetchUrl = PLAYLIST_PROXY_BUILDERS[i](targetUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(fetchUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36',
+          Accept: '*/*',
+        },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!response.ok) {
+        lastErr = new Error(`HTTP ${response.status} via ${i === 0 ? 'direct' : 'fallback proxy ' + i}`);
+        continue;
+      }
+      const text = await response.text();
+      if (!text || !text.trim()) {
+        lastErr = new Error(`Empty response via ${i === 0 ? 'direct' : 'fallback proxy ' + i}`);
+        continue;
+      }
+      return { text, finalUrl: response.url || targetUrl };
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+  throw lastErr || new Error('Failed to fetch playlist from all endpoints');
+}
+
+function buildM3UFromEntries(entries) {
+  const lines = ['#EXTM3U'];
+  entries.forEach((entry, idx) => {
+    const streamUrl = String(entry.url || '').trim();
+    if (!streamUrl) return;
+    const id = String(entry.id || idx + 1).replace(/"/g, '');
+    const name = String(entry.name || `Channel ${idx + 1}`).replace(/[\r\n,]+/g, ' ').trim();
+    const logo = String(entry.logo || '').replace(/"/g, '');
+    const group = String(entry.group || 'Entertainment').replace(/"/g, '');
+    lines.push(`#EXTINF:-1 tvg-id="${id}" tvg-name="${name}" tvg-logo="${logo}" group-title="${group}",${name}`);
+    if (entry.licenseKey) {
+      lines.push(`#KODIPROP:inputstream.adaptive.license_type=${entry.licenseType || 'clearkey'}`);
+      lines.push(`#KODIPROP:inputstream.adaptive.license_key=${entry.licenseKey}`);
+    }
+    if (entry.userAgent) lines.push(`#EXTVLCOPT:http-user-agent=${entry.userAgent}`);
+    if (entry.referrer) lines.push(`#EXTVLCOPT:http-referrer=${entry.referrer}`);
+    lines.push(streamUrl);
+  });
+  return lines.length > 1 ? lines.join('\n') : '';
+}
+
+async function normalizeToM3UText(rawText, sourceUrl, depth = 0) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('#EXTM3U') || trimmed.includes('#EXTINF')) {
+    return trimmed;
+  }
+
+  // Safely handle JSON payloads (channel lists or embedded playlist URLs)
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsedJson = JSON.parse(trimmed);
+      const list = Array.isArray(parsedJson)
+        ? parsedJson
+        : Array.isArray(parsedJson?.channels)
+          ? parsedJson.channels
+          : Array.isArray(parsedJson?.data)
+            ? parsedJson.data
+            : Array.isArray(parsedJson?.streams)
+              ? parsedJson.streams
+              : null;
+
+      if (list && list.length > 0) {
+        const entries = [];
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const u = item.url || item.streamUrl || item.stream_url || item.m3u8 || item.link || item.src;
+          if (typeof u === 'string' && /^https?:\/\//i.test(u.trim())) {
+            entries.push({
+              id: item.id || item.tvg_id || item.channelNo,
+              name: item.name || item.title || item.channel_name,
+              logo: item.logo || item.tvg_logo || item.img,
+              group: item.group || item.genre || item.category || 'Entertainment',
+              licenseType: item.licenseType || (item.clearKeys || item.drm ? 'clearkey' : ''),
+              licenseKey:
+                item.licenseKey ||
+                (item.drm?.keyId && item.drm?.key ? `${item.drm.keyId}:${item.drm.key}` : ''),
+              userAgent: item.userAgent || item['user-agent'],
+              referrer: item.referrer || item.referer,
+              url: u.trim(),
+            });
+          }
+        }
+        const built = buildM3UFromEntries(entries);
+        if (built) return built;
+      }
+
+      // Single playlist redirect JSON (e.g. { m3u: "https://..." } or { url: "...m3u" })
+      if (depth === 0) {
+        const embeddedPlaylist = JSON.stringify(parsedJson).match(/https?:\/\/[^\s"'<>\\]+\.m3u8?(?:\?[^\s"'<>\\]*)?/i);
+        if (embeddedPlaylist?.[0]) {
+          const inner = await fetchTextWithCorsFallback(embeddedPlaylist[0], 15000);
+          return normalizeToM3UText(inner.text, embeddedPlaylist[0], 1);
+        }
+      }
+    } catch {
+      // fall through to HTML / regex link extraction
+    }
+  }
+
+  // Safely extract embedded .m3u / .m3u8 / .mpd URLs if endpoint returned HTML wrapper
+  const urlMatches = Array.from(
+    new Set(
+      (trimmed.match(/https?:\/\/[^\s"'<>\\()]+?\.(?:m3u8?|mpd)(?:\?[^\s"'<>\\()]*)?/gi) || []).map((u) =>
+        u.replace(/&amp;/g, '&')
+      )
+    )
+  );
+
+  if (urlMatches.length > 0) {
+    // Follow an embedded .m3u playlist link once if found
+    const m3uLink = urlMatches.find((u) => /\.m3u(\?|$)/i.test(u) && u !== sourceUrl);
+    if (m3uLink && depth === 0) {
+      try {
+        const inner = await fetchTextWithCorsFallback(m3uLink, 15000);
+        const normalized = await normalizeToM3UText(inner.text, m3uLink, 1);
+        if (normalized) return normalized;
+      } catch {
+        // fallback to converting extracted stream URLs below
+      }
+    }
+
+    const syntheticEntries = urlMatches.map((u, idx) => {
+      let label = `Stream ${idx + 1}`;
+      try {
+        const parsed = new URL(u);
+        const seg = parsed.pathname.split('/').filter(Boolean).pop() || '';
+        const base = seg.replace(/\.(m3u8?|mpd)$/i, '').replace(/[_-]+/g, ' ').trim();
+        if (base && !/^(index|playlist|master|live|chunklist)$/i.test(base)) {
+          label = base;
+        }
+      } catch {
+        // keep default label
+      }
+      return { id: String(idx + 1), name: label, group: 'Entertainment', url: u };
+    });
+    return buildM3UFromEntries(syntheticEntries);
+  }
+
+  return '';
+}
+
 async function fetchSingleSourceRaw(source, force = false) {
   const cached = singlePlaylistCache.get(source.id);
   const ageMs = cached ? Date.now() - cached.fetchedAt : Infinity;
@@ -185,27 +348,14 @@ async function fetchSingleSourceRaw(source, force = false) {
 
   const runFetch = (async () => {
     console.log(`[M3U] Fetching source "${source.id}" (${source.name})...`);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const response = await fetch(source.url, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36',
-        },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (!response.ok) {
-        throw new Error(`${source.name} returned HTTP ${response.status}`);
-      }
-      const text = await response.text();
-      if (!text.includes('#EXTM3U') && !text.includes('#EXTINF')) {
+      const { text } = await fetchTextWithCorsFallback(source.url, 20000);
+      const normalizedText = await normalizeToM3UText(text, source.url, 0);
+      if (!normalizedText || (!normalizedText.includes('#EXTM3U') && !normalizedText.includes('#EXTINF'))) {
         throw new Error(`${source.name} returned invalid playlist data`);
       }
 
-      const parsed = parseM3URaw(text);
+      const parsed = parseM3URaw(normalizedText);
       if (parsed.channels.length === 0) {
         throw new Error(`${source.name} returned 0 matching Indian channels`);
       }
@@ -221,7 +371,6 @@ async function fetchSingleSourceRaw(source, force = false) {
       console.log(`[M3U] Parsed ${parsed.channels.length} channels from ${source.id} (${source.name})`);
       return parsed;
     } catch (err) {
-      clearTimeout(timer);
       const errMsg = err?.message || 'Failed to fetch playlist';
       // Graceful stale cache fallback if source was previously valid and just had a transient error
       if (cached && cached.parsed?.channels?.length > 0) {
@@ -419,12 +568,14 @@ async function handleStreamProxy(req, res) {
     const cookie = (chId && sessionCookies.get(chId)) || ch?.cookie || '';
     const proxyBase = ch?.proxyBase || '';
     const referrer = ch?.referrer || DEFAULT_STREAM_REFERER;
-    return { ch, ua, cookie, proxyBase, referrer };
+    const extraHeaders = ch?.headers || {};
+    return { ch, ua, cookie, proxyBase, referrer, extraHeaders };
   };
 
-  const fetchUpstream = async (fetchUrl, ua, cookie, referrer) => {
+  const fetchUpstream = async (fetchUrl, ua, cookie, referrer, extraHeaders = {}) => {
     if (clientClosed) throw new Error('Client disconnected');
     const headers = {
+      ...extraHeaders,
       'User-Agent': ua || DEFAULT_STREAM_UA,
       Referer: referrer || DEFAULT_STREAM_REFERER,
       Accept: '*/*',
@@ -454,13 +605,13 @@ async function handleStreamProxy(req, res) {
   };
 
   const tryStrategies = async () => {
-    const { ua, cookie, proxyBase, referrer } = getChannelAuth();
+    const { ua, cookie, proxyBase, referrer, extraHeaders } = getChannelAuth();
 
-    // Strategy 1: Direct upstream fetch with spoofed UA + Referer + Cookie
+    // Strategy 1: Direct upstream fetch with spoofed UA + Referer + Cookie + Custom Headers
     let response = null;
     let strategy = 'direct';
     try {
-      response = await fetchUpstream(targetUrl, ua, cookie, referrer);
+      response = await fetchUpstream(targetUrl, ua, cookie, referrer, extraHeaders);
     } catch {
       response = null;
     }
@@ -478,7 +629,8 @@ async function handleStreamProxy(req, res) {
           targetUrl,
           DEFAULT_STREAM_UA,
           cookie,
-          DEFAULT_STREAM_REFERER
+          DEFAULT_STREAM_REFERER,
+          extraHeaders
         );
         if (spoofRes.ok) {
           response = spoofRes;
@@ -495,7 +647,7 @@ async function handleStreamProxy(req, res) {
     if ((!response || !response.ok) && proxyBase && !targetUrl.startsWith(proxyBase)) {
       const proxiedUrl = `${proxyBase}${encodeURIComponent(targetUrl)}`;
       try {
-        const proxyRes = await fetchUpstream(proxiedUrl, ua, cookie, referrer);
+        const proxyRes = await fetchUpstream(proxiedUrl, ua, cookie, referrer, extraHeaders);
         if (proxyRes.ok || !response) {
           response = proxyRes;
           strategy = 'worker-proxy';
@@ -517,7 +669,7 @@ async function handleStreamProxy(req, res) {
     ) {
       const withToken = `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}${cookie}`;
       try {
-        const qRes = await fetchUpstream(withToken, ua, cookie, referrer);
+        const qRes = await fetchUpstream(withToken, ua, cookie, referrer, extraHeaders);
         if (qRes.ok) {
           response = qRes;
           strategy = 'direct-query-token';
@@ -767,7 +919,7 @@ if (!process.env.VERCEL) {
       .finally(async () => {
         for (const src of PLAYLIST_SOURCES) {
           if (src.id !== DEFAULT_SOURCE_ID) {
-            await fetchSingleSourceRaw(src, false).catch(() => {});
+            await fetchSingleSourceRaw(src, false).catch(() => { });
           }
         }
       });
