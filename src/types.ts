@@ -19,6 +19,7 @@ export interface Channel {
   cookie: string;
   userAgent: string;
   referrer?: string;
+  headers?: Record<string, string>;
   streamUrl: string;
   innerUrl: string;
   proxyBase: string;

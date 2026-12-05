@@ -1,5 +1,6 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import Hls from 'hls.js';
 import shaka from 'shaka-player';
 import {
   Play,
@@ -249,6 +250,73 @@ function mergeChannelClearKeys(channel: Channel): Record<string, string> {
   return merged;
 }
 
+type PlaybackEngine = 'hls' | 'shaka' | 'native';
+type StreamProxyMode = 'direct' | 'relay' | 'corsproxy';
+
+function choosePlaybackEngine(channel: Channel, hasClearKey: boolean): PlaybackEngine {
+  const targetUrl = channel.innerUrl || channel.streamUrl || '';
+  const isDash = channel.manifestType === 'mpd' || /\.mpd(\?|#|$)/i.test(targetUrl);
+  if (isDash || hasClearKey) {
+    return 'shaka';
+  }
+  const isDirectVideo =
+    channel.manifestType === 'direct' || /\.(mp4|mkv|webm|mov|avi|flv)(\?|#|$)/i.test(targetUrl);
+  if (!isDirectVideo && Hls.isSupported()) {
+    return 'hls';
+  }
+  return 'native';
+}
+
+function getInitialProxyMode(channel: Channel): StreamProxyMode {
+  const target = channel.innerUrl || channel.streamUrl || '';
+  const isHttpsPage =
+    typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isHttpStream = /^http:\/\//i.test(target);
+  const needsAuthOrCustomHeaders = Boolean(
+    channel.cookie ||
+      channel.userAgent ||
+      channel.referrer ||
+      channel.proxyBase ||
+      (channel.headers && Object.keys(channel.headers).length > 0)
+  );
+  if ((isHttpsPage && isHttpStream) || needsAuthOrCustomHeaders) {
+    return 'relay';
+  }
+  return 'direct';
+}
+
+function rewriteUriForProxyMode(
+  uri: string,
+  channel: Channel,
+  mode: StreamProxyMode,
+  appendCookieQuery: boolean
+): string {
+  if (!/^https?:\/\//i.test(uri)) return uri;
+  if (uri.includes('/api/stream-proxy?') || uri.includes('/api/stream?')) return uri;
+  if (mode === 'relay' && typeof window !== 'undefined') {
+    return `${window.location.origin}/api/stream-proxy?ch=${encodeURIComponent(
+      channel.id
+    )}&url=${encodeURIComponent(uri)}`;
+  }
+  if (mode === 'corsproxy') {
+    if (uri.startsWith('https://corsproxy.io/?')) return uri;
+    return `https://corsproxy.io/?url=${encodeURIComponent(uri)}`;
+  }
+  if (channel.proxyBase && !uri.startsWith(channel.proxyBase)) {
+    let target = uri;
+    if (
+      appendCookieQuery &&
+      channel.cookie &&
+      target.includes('cdn.jio.com') &&
+      !target.includes('__hdnea__=')
+    ) {
+      target += (target.includes('?') ? '&' : '?') + channel.cookie;
+    }
+    return `${channel.proxyBase}${encodeURIComponent(target)}`;
+  }
+  return uri;
+}
+
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   channel,
   epgSummary,
@@ -275,11 +343,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<shaka.Player | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const activeEngineRef = useRef<PlaybackEngine | null>(null);
+  const shakaAttachedRef = useRef(false);
   const capabilitiesRef = useRef<BrowserMediaCapabilities | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const bufferingDebounceTimerRef = useRef<number | null>(null);
 
-  // Silent Auto-Recovery & Codec Fallback Trackers
+  // Recovery & Watchdog Trackers
   const autoAttemptsRef = useRef(0);
+  const hlsMediaRecoveryCountRef = useRef(0);
+  const lastVideoTimeRef = useRef(0);
+  const lastTimeProgressAtRef = useRef(Date.now());
+  const stuckNudgeCountRef = useRef(0);
   const forceAvcOnlyRef = useRef(false);
   const userPausedRef = useRef(false);
   const hindiAppliedForChRef = useRef<string>('');
@@ -310,14 +386,34 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [refreshingTokens, setRefreshingTokens] = useState(false);
 
-  // Reset recovery trackers cleanly whenever the user switches channels
+  // Smooth buffering debouncer: avoids flickering during micro chunk-swaps
+  const setBufferingDebounced = useCallback((buffering: boolean, delay = 600) => {
+    if (bufferingDebounceTimerRef.current) {
+      window.clearTimeout(bufferingDebounceTimerRef.current);
+      bufferingDebounceTimerRef.current = null;
+    }
+    if (buffering) {
+      bufferingDebounceTimerRef.current = window.setTimeout(() => {
+        setIsBuffering(true);
+      }, delay);
+    } else {
+      setIsBuffering(false);
+    }
+  }, []);
+
+  // Clean trackers on channel change
   useEffect(() => {
     autoAttemptsRef.current = 0;
+    hlsMediaRecoveryCountRef.current = 0;
+    stuckNudgeCountRef.current = 0;
+    lastVideoTimeRef.current = 0;
+    lastTimeProgressAtRef.current = Date.now();
     forceAvcOnlyRef.current = false;
     userPausedRef.current = false;
     hindiAppliedForChRef.current = '';
     setIsReconnecting(false);
-  }, [channel?.id, channel?.streamUrl]);
+    setBufferingDebounced(false, 0);
+  }, [channel?.id, channel?.streamUrl, setBufferingDebounced]);
 
   const scheduleHideControls = useCallback(() => {
     setShowControls(true);
@@ -325,7 +421,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     hideTimerRef.current = window.setTimeout(() => {
       setActiveMenu('none');
       setShowControls(false);
-    }, 3600);
+    }, 3800);
   }, []);
 
   useEffect(() => {
@@ -337,19 +433,80 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   useEffect(() => {
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      if (bufferingDebounceTimerRef.current) window.clearTimeout(bufferingDebounceTimerRef.current);
     };
   }, []);
 
-  // Inspect tracks, auto-select Hindi audio if available, and guard against black-screen HEVC tracks
+  // Inspect tracks for active engine
   const refreshTracksInfo = useCallback(() => {
-    const player = playerRef.current;
+    const engine = activeEngineRef.current;
     const video = videoRef.current;
-    if (!player) return;
-
+    if (engine === 'hls') {
+      const hls = hlsRef.current;
+      if (!hls) return;
+      try {
+        const seenQualities = new Map<number, QualityTrack>();
+        hls.levels.forEach((lvl, idx) => {
+          if (!lvl.height) return;
+          const existing = seenQualities.get(lvl.height);
+          const bw = lvl.bitrate || 0;
+          if (!existing || bw > existing.bandwidth) {
+            seenQualities.set(lvl.height, {
+              id: idx,
+              height: lvl.height,
+              bandwidth: bw,
+              active: idx === hls.currentLevel || (hls.autoLevelEnabled && idx === hls.loadLevel),
+            });
+          }
+        });
+        setQualities(Array.from(seenQualities.values()).sort((a, b) => b.height - a.height));
+        const activeIdx = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
+        const activeLvl = hls.levels[activeIdx];
+        if (activeLvl?.height) {
+          const mbps = ((activeLvl.bitrate || 0) / 1_000_000).toFixed(1);
+          setCurrentResolution(`${activeLvl.height}p · ${mbps}M`);
+        }
+        const audioCodeMap = new Map<string, AudioTrackOption>();
+        hls.audioTracks.forEach((t, idx) => {
+          const code = (t.lang || t.name || `trk-${idx}`).trim();
+          if (!audioCodeMap.has(code)) {
+            audioCodeMap.set(code, {
+              code,
+              label: t.name && !LANG_NAMES[code.toLowerCase()] ? t.name : formatAudioLabel(code),
+            });
+          }
+        });
+        const mappedAudio = Array.from(audioCodeMap.values()).sort((a, b) => {
+          if (isHindiCode(a.code) && !isHindiCode(b.code)) return -1;
+          if (!isHindiCode(a.code) && isHindiCode(b.code)) return 1;
+          return a.label.localeCompare(b.label);
+        });
+        setAudioTracks(mappedAudio);
+        const chId = channelRef.current?.id || '';
+        const hindiIdx = hls.audioTracks.findIndex((t) => isHindiCode(t.lang || t.name || ''));
+        if (hindiIdx >= 0 && chId && hindiAppliedForChRef.current !== chId) {
+          hindiAppliedForChRef.current = chId;
+          if (hls.audioTrack !== hindiIdx) {
+            hls.audioTrack = hindiIdx;
+          }
+          setActiveAudioLang(hls.audioTracks[hindiIdx].lang || hls.audioTracks[hindiIdx].name || '');
+          return;
+        }
+        const activeHlsAudio = hls.audioTracks[hls.audioTrack];
+        if (activeHlsAudio) {
+          setActiveAudioLang(activeHlsAudio.lang || activeHlsAudio.name || '');
+        } else if (mappedAudio.length > 0) {
+          setActiveAudioLang(mappedAudio[0].code);
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const player = playerRef.current;
+    if (!player || engine !== 'shaka') return;
     try {
       const variants = player.getVariantTracks();
-
-      // Black-Screen Protection: If an HEVC track is active on a browser/GPU that fails to decode video frames
       const activeTrack = variants.find((v) => v.active);
       if (
         activeTrack &&
@@ -367,7 +524,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           return;
         }
       }
-
       const seenQualities = new Map<number, QualityTrack>();
       for (const v of variants) {
         if (!v.height) continue;
@@ -383,31 +539,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
       const sorted = Array.from(seenQualities.values()).sort((a, b) => b.height - a.height);
       setQualities(sorted);
-
       if (activeTrack && activeTrack.height) {
         const mbps = (activeTrack.bandwidth / 1_000_000).toFixed(1);
         setCurrentResolution(`${activeTrack.height}p · ${mbps}M`);
       }
-
-      // Multi-Audio Language Discovery + Automatic Hindi Default
       const rawLangs = Array.from(new Set(player.getAudioLanguages().filter(Boolean)));
       const mappedAudio: AudioTrackOption[] = rawLangs.map((code) => ({
         code,
         label: formatAudioLabel(code),
       }));
-
-      // Sort Hindi first, then English, then alphabetical
       mappedAudio.sort((a, b) => {
         if (isHindiCode(a.code) && !isHindiCode(b.code)) return -1;
         if (!isHindiCode(a.code) && isHindiCode(b.code)) return 1;
         return a.label.localeCompare(b.label);
       });
-
       setAudioTracks(mappedAudio);
-
       const chId = channelRef.current?.id || '';
       const hindiOption = mappedAudio.find((a) => isHindiCode(a.code));
-
       if (hindiOption && chId && hindiAppliedForChRef.current !== chId) {
         hindiAppliedForChRef.current = chId;
         if (activeTrack?.language !== hindiOption.code) {
@@ -416,7 +564,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           return;
         }
       }
-
       if (activeTrack?.language) {
         setActiveAudioLang(activeTrack.language);
       } else if (mappedAudio.length > 0) {
@@ -427,7 +574,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
   }, []);
 
-  // Initialize Shaka Player once
+  // Initialize Shaka Player instance & HTML5 video telemetry
   useEffect(() => {
     if (!polyfillInstalled) {
       shaka.polyfill.installAll();
@@ -438,33 +585,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const player = new shaka.Player();
     playerRef.current = player;
     let mounted = true;
-
-    player
-      .attach(video)
-      .then(() => {
-        if (mounted) setPlayerReady(true);
-      })
-      .catch(() => {});
+    setPlayerReady(true);
 
     const triggerSilentRecovery = (reasonHttp?: number, isCodecIssue = false) => {
       if (!mounted) return;
       if (isCodecIssue) {
         forceAvcOnlyRef.current = true;
       }
-
-      // Up to 3 silent automatic recovery attempts before showing any error card
       if (autoAttemptsRef.current < 3) {
         autoAttemptsRef.current += 1;
         const attempt = autoAttemptsRef.current;
         setIsReconnecting(true);
-        setIsBuffering(true);
+        setBufferingDebounced(true, 0);
         setStreamError(null);
-
         const activeCh = channelRef.current;
         const needsTokenRefresh =
           Boolean(activeCh?.cookie) &&
           (reasonHttp === 403 || reasonHttp === 401 || attempt === 2);
-
         window.setTimeout(() => {
           if (!mounted) return;
           if (needsTokenRefresh) {
@@ -477,33 +614,29 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           } else {
             setRetryCount((c) => c + 1);
           }
-        }, attempt * 450);
+        }, attempt * 500);
         return;
       }
-
-      setIsBuffering(false);
+      setBufferingDebounced(false, 0);
       setIsReconnecting(false);
       setStreamError({
         httpStatus: reasonHttp,
-        title: 'Stream Interrupted',
-        message: 'Live feed paused due to network or server load.',
+        title: 'Stream Paused',
+        message: 'Live stream temporarily interrupted. Reconnecting shortly.',
       });
     };
 
     const onErrorEvent = (event: Event) => {
+      if (!mounted || activeEngineRef.current !== 'shaka') return;
       const detail = (event as CustomEvent).detail as {
         severity?: number;
         code?: number;
         data?: unknown[];
       };
-      if (!mounted) return;
-
       const httpStatus =
         detail?.code === 1001 && Array.isArray(detail.data)
           ? Number(detail.data[1])
           : undefined;
-
-      // Immediate AVC fallback for decoder error 3016 (HEVC/AC-3 hardware incompatibility)
       if (detail?.code === 3016) {
         try {
           const variants = player.getVariantTracks();
@@ -518,29 +651,28 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             return;
           }
         } catch {
-          // fall through to silent recovery
+          // ignore
         }
         triggerSilentRecovery(httpStatus, true);
         return;
       }
-
       if (detail && detail.severity === shaka.util.Error.Severity.CRITICAL) {
         triggerSilentRecovery(httpStatus, false);
       }
     };
 
     const onBuffering = (event: Event) => {
+      if (!mounted || activeEngineRef.current !== 'shaka') return;
       const detail = (event as CustomEvent).detail;
-      if (!mounted) return;
       const buffering = Boolean(detail?.buffering);
-      setIsBuffering(buffering);
+      setBufferingDebounced(buffering, buffering ? 600 : 0);
       if (!buffering) {
         setIsReconnecting(false);
       }
     };
 
     const onAdaptation = () => {
-      if (mounted) refreshTracksInfo();
+      if (mounted && activeEngineRef.current === 'shaka') refreshTracksInfo();
     };
 
     player.addEventListener('error', onErrorEvent);
@@ -552,6 +684,26 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (!mounted) return;
       setIsPlaying(true);
       setIsReconnecting(false);
+      lastTimeProgressAtRef.current = Date.now();
+    };
+
+    const onPlaying = () => {
+      if (!mounted) return;
+      setIsPlaying(true);
+      setBufferingDebounced(false, 0);
+      setIsReconnecting(false);
+      lastTimeProgressAtRef.current = Date.now();
+      stuckNudgeCountRef.current = 0;
+    };
+
+    const onTimeUpdate = () => {
+      if (!mounted || !video) return;
+      if (Math.abs(video.currentTime - lastVideoTimeRef.current) > 0.05) {
+        lastVideoTimeRef.current = video.currentTime;
+        lastTimeProgressAtRef.current = Date.now();
+        stuckNudgeCountRef.current = 0;
+        setBufferingDebounced(false, 0);
+      }
     };
 
     const onPause = () => {
@@ -559,15 +711,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       setIsPlaying(false);
     };
 
-    // Keep live edge continuous if browser pauses unexpectedly during live stream
     const onStalledOrWaiting = () => {
       if (!mounted || userPausedRef.current) return;
-      setIsBuffering(true);
+      setBufferingDebounced(true, 800);
     };
 
     const onLoadedMetadata = () => {
       if (!mounted || !video) return;
-      // Detect audio-only / black-screen decode failure (videoWidth === 0 after metadata)
       window.setTimeout(() => {
         if (!mounted || !videoRef.current) return;
         if (
@@ -575,9 +725,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           videoRef.current.videoWidth === 0 &&
           !forceAvcOnlyRef.current
         ) {
-          triggerSilentRecovery(undefined, true);
+          if (activeEngineRef.current === 'hls' && hlsRef.current) {
+            hlsRef.current.swapAudioCodec();
+            hlsRef.current.recoverMediaError();
+          } else {
+            triggerSilentRecovery(undefined, true);
+          }
         }
-      }, 1800);
+      }, 1600);
     };
 
     const onVolumeChange = () => {
@@ -588,10 +743,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     const onVideoError = () => {
       if (!mounted) return;
+      if (activeEngineRef.current === 'hls' && hlsRef.current && hlsMediaRecoveryCountRef.current < 2) {
+        hlsMediaRecoveryCountRef.current += 1;
+        if (hlsMediaRecoveryCountRef.current === 2) {
+          hlsRef.current.swapAudioCodec();
+        }
+        hlsRef.current.recoverMediaError();
+        return;
+      }
       triggerSilentRecovery(undefined, true);
     };
 
     video.addEventListener('play', onPlay);
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('pause', onPause);
     video.addEventListener('waiting', onStalledOrWaiting);
     video.addEventListener('stalled', onStalledOrWaiting);
@@ -602,6 +767,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return () => {
       mounted = false;
       video.removeEventListener('play', onPlay);
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('waiting', onStalledOrWaiting);
       video.removeEventListener('stalled', onStalledOrWaiting);
@@ -612,267 +779,428 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       player.removeEventListener('buffering', onBuffering);
       player.removeEventListener('adaptation', onAdaptation);
       player.removeEventListener('trackschanged', onAdaptation);
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      shakaAttachedRef.current = false;
       player.destroy().catch(() => {});
       playerRef.current = null;
     };
-  }, [refreshTracksInfo]);
+  }, [refreshTracksInfo, setBufferingDebounced]);
 
-  // Live Edge Watchdog: Prevents channels like Hungama from freezing mid-stream
+  // Gentle Anti-Freeze Watchdog (8s)
   useEffect(() => {
     const interval = window.setInterval(() => {
-      const player = playerRef.current;
       const video = videoRef.current;
-      if (!player || !video || !channel || streamError || userPausedRef.current) return;
-
-      try {
-        const range = player.seekRange();
-        if (range.end > 0) {
-          // If stream drifted > 18s behind live edge or stalled silently, nudge forward
-          if (range.end - video.currentTime > 18) {
-            video.currentTime = Math.max(range.start, range.end - 2.5);
+      const engine = activeEngineRef.current;
+      if (!video || !channel || streamError || userPausedRef.current || !engine) return;
+      const now = Date.now();
+      const stuckMs = now - lastTimeProgressAtRef.current;
+      if (stuckMs > 8000 && !video.paused) {
+        lastTimeProgressAtRef.current = now;
+        stuckNudgeCountRef.current += 1;
+        if (engine === 'hls' && hlsRef.current) {
+          try {
+            const current = video.currentTime;
+            let hasBufferAhead = false;
+            for (let i = 0; i < video.buffered.length; i++) {
+              if (video.buffered.start(i) <= current && current < video.buffered.end(i) - 0.2) {
+                hasBufferAhead = true;
+                break;
+              }
+            }
+            if (!hasBufferAhead && hlsRef.current.liveSyncPosition) {
+              video.currentTime = hlsRef.current.liveSyncPosition;
+            }
+            hlsRef.current.startLoad();
+          } catch {
+            // ignore
           }
-          if (video.paused && !userPausedRef.current) {
-            video.play().catch(() => {});
+        } else if (engine === 'shaka' && playerRef.current) {
+          try {
+            const range = playerRef.current.seekRange();
+            if (range.end > 0 && range.end - video.currentTime > 15) {
+              video.currentTime = Math.max(range.start, range.end - 3);
+            }
+          } catch {
+            // ignore
           }
         }
-      } catch {
-        // ignore
+        video.play().catch(() => {});
       }
-    }, 5000);
+    }, 1500);
     return () => window.clearInterval(interval);
   }, [channel, streamError]);
 
-  // Load Channel Stream with Smart Relay & Direct Fallback
+  // Load Channel Stream (Dual Engine: Hls.js & Shaka)
   useEffect(() => {
-    const player = playerRef.current;
+    const shakaPlayer = playerRef.current;
     const video = videoRef.current;
-    if (!playerReady || !player || !video || !channel) return;
-
+    if (!playerReady || !shakaPlayer || !video || !channel) return;
     if (!channel.streamUrl) {
-      setIsBuffering(false);
+      setBufferingDebounced(false, 0);
       setStreamError({
         title: 'Channel Offline',
         message: 'No stream source configured for this channel.',
       });
       return;
     }
-
     let cancelled = false;
     setStreamError(null);
-    setIsBuffering(true);
+    setBufferingDebounced(true, 300);
     setQualities([]);
     setCurrentResolution('');
     setAudioTracks([]);
     setAutoQuality(true);
     setActiveMenu('none');
     setAutoplayMutedHint(false);
+    lastTimeProgressAtRef.current = Date.now();
+    stuckNudgeCountRef.current = 0;
+    hlsMediaRecoveryCountRef.current = 0;
 
-    const loadStream = async (appendCookieQuery: boolean, bypassRelay = false) => {
-      const clearKeys = mergeChannelClearKeys(channel);
-      let caps: BrowserMediaCapabilities | null = capabilitiesRef.current;
+    const activeChannel: Channel = channel;
+    const clearKeys = mergeChannelClearKeys(activeChannel);
+    const hasClearKey = Object.keys(clearKeys).length > 0;
+    const targetEngine = choosePlaybackEngine(activeChannel, hasClearKey);
 
-      try {
-        caps = await detectBrowserCapabilities();
-        capabilitiesRef.current = caps;
-        if (cancelled) return;
-
-        await player.unload();
-        if (cancelled) return;
-
-        player.resetConfiguration();
-
-        const netEngine = player.getNetworkingEngine();
-        if (netEngine) {
-          netEngine.clearAllRequestFilters();
-          netEngine.clearAllResponseFilters();
-
-          netEngine.registerRequestFilter((type, request) => {
-            const reqType = shaka.net.NetworkingEngine.RequestType;
-            if (
-              type !== reqType.MANIFEST &&
-              type !== reqType.SEGMENT &&
-              type !== reqType.KEY
-            ) {
-              return;
-            }
-
-            request.uris = request.uris.map((uri) => {
-              if (!/^https?:\/\//i.test(uri)) return uri;
-
-              if (!bypassRelay) {
-                if (uri.includes('/api/stream-proxy?') || uri.includes('/api/stream?')) return uri;
-                return `${window.location.origin}/api/stream-proxy?ch=${encodeURIComponent(
-                  channel.id
-                )}&url=${encodeURIComponent(uri)}`;
-              }
-
-              if (!channel.proxyBase) return uri;
-              if (uri.startsWith(channel.proxyBase)) return uri;
-
-              let target = uri;
-              if (
-                appendCookieQuery &&
-                channel.cookie &&
-                target.includes('cdn.jio.com') &&
-                !target.includes('__hdnea__=')
-              ) {
-                target += (target.includes('?') ? '&' : '?') + channel.cookie;
-              }
-              return `${channel.proxyBase}${encodeURIComponent(target)}`;
-            });
-          });
-
-          netEngine.registerResponseFilter((type, response) => {
-            if (type !== shaka.net.NetworkingEngine.RequestType.MANIFEST) return;
-            const finalUrl = response.headers['x-final-url'] || response.headers['X-Final-Url'];
-            if (finalUrl) {
-              response.uri = finalUrl;
-            } else if (channel.manifestType === 'mpd' && channel.innerUrl) {
-              response.uri = channel.innerUrl;
-            }
-          });
+    const tearDownActiveEngines = async () => {
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {
+          // ignore
         }
-
-        const retryParameters: shaka.extern.RetryParameters = {
-          maxAttempts: 4,
-          baseDelay: 350,
-          backoffFactor: 1.5,
-          fuzzFactor: 0.35,
-          timeout: 14000,
-          stallTimeout: 9000,
-          connectionTimeout: 9000,
-        };
-
-        // Force H.264/AVC if browser lacks HEVC or if a previous HEVC attempt caused black screen
-        const preferredVideoCodecs =
-          !caps.hevcSupported || forceAvcOnlyRef.current ? ['avc1'] : [];
-        const preferredAudioCodecs =
-          caps.ac3Supported || caps.eac3Supported ? [] : ['mp4a.40.2', 'mp4a.40.5'];
-
-        player.configure({
-          drm: {
-            clearKeys,
-          },
-          preferredAudioLanguage: 'hi',
-          preferredVideoCodecs,
-          preferredAudioCodecs,
-          abr: {
-            enabled: true,
-            defaultBandwidthEstimate: 2_800_000,
-          },
-          streaming: {
-            bufferingGoal: 8,
-            rebufferingGoal: 0.5,
-            segmentPrefetchLimit: 2,
-            stallEnabled: true,
-            stallThreshold: 1.0,
-            stallSkip: 0.15,
-            jumpLargeGaps: true,
-            smallGapLimit: 0.5,
-            ignoreTextStreamFailures: true,
-            alwaysStreamText: false,
-            retryParameters,
-          },
-          manifest: {
-            dash: {
-              ignoreMinBufferTime: true,
-              autoCorrectDrift: true,
-            },
-            hls: {
-              ignoreTextStreamFailures: true,
-            },
-            retryParameters,
-          },
-        });
-
-        const loadTarget = channel.proxyBase ? channel.innerUrl : channel.streamUrl;
-        await player.load(loadTarget);
-        if (cancelled) return;
-
-        // Reset auto-recovery counter once stream loads cleanly
-        autoAttemptsRef.current = 0;
-        refreshTracksInfo();
-        setIsBuffering(false);
-        setIsReconnecting(false);
-        video.volume = volume;
-
-        if (!userPausedRef.current) {
-          try {
-            video.muted = false;
-            await video.play();
-            setAutoplayMutedHint(false);
-          } catch {
-            try {
-              video.muted = true;
-              await video.play();
-              setIsMuted(true);
-              setAutoplayMutedHint(true);
-            } catch {
-              // ignore
-            }
-          }
+        hlsRef.current = null;
+      }
+      if (shakaAttachedRef.current) {
+        try {
+          await shakaPlayer.unload();
+        } catch {
+          // ignore
         }
-      } catch (err: unknown) {
-        if (cancelled) return;
-        const shakaErr = err as { code?: number; data?: unknown[] };
-        const httpStatus =
-          shakaErr?.code === 1001 && Array.isArray(shakaErr.data)
-            ? Number(shakaErr.data[1])
-            : undefined;
-
-        // 1. Direct HTTPS bypass fallback if relay fails on public HTTPS stream
-        if (
-          !bypassRelay &&
-          !channel.cookie &&
-          !channel.proxyBase &&
-          /^https:\/\//i.test(channel.innerUrl)
-        ) {
-          await loadStream(false, true);
-          return;
-        }
-
-        // 2. Silent automatic recovery up to 3 times before surfacing UI error
-        if (autoAttemptsRef.current < 3) {
-          autoAttemptsRef.current += 1;
-          const attempt = autoAttemptsRef.current;
-          setIsReconnecting(true);
-          if (channel.cookie && (httpStatus === 403 || httpStatus === 401 || attempt === 2)) {
-            await onRefreshTokensRef.current().catch(() => {});
-          }
-          if (!cancelled) {
-            window.setTimeout(() => {
-              if (!cancelled) setRetryCount((c) => c + 1);
-            }, attempt * 450);
-          }
-          return;
-        }
-
-        setIsBuffering(false);
-        setIsReconnecting(false);
-        setStreamError({
-          code: shakaErr?.code,
-          httpStatus,
-          title: 'Channel Unavailable',
-          message: 'Live feed could not be reached right now.',
-        });
       }
     };
 
-    loadStream(false, false);
+    const attemptAutoplay = async () => {
+      if (cancelled || userPausedRef.current) return;
+      video.volume = volume;
+      try {
+        video.muted = false;
+        await video.play();
+        setAutoplayMutedHint(false);
+      } catch {
+        try {
+          video.muted = true;
+          await video.play();
+          setIsMuted(true);
+          setAutoplayMutedHint(true);
+        } catch {
+          // ignore autoplay restrictions
+        }
+      }
+    };
+
+    const getNextProxyMode = (currentMode: StreamProxyMode): StreamProxyMode | null => {
+      if (currentMode === 'direct') return 'relay';
+      if (currentMode === 'relay') return 'corsproxy';
+      return null;
+    };
+
+    const handleLoadFailure = async (
+      proxyMode: StreamProxyMode,
+      httpStatus?: number,
+      shakaCode?: number
+    ) => {
+      if (cancelled) return;
+      const nextProxy = getNextProxyMode(proxyMode);
+      if (nextProxy) {
+        await loadWithEngine(false, nextProxy);
+        return;
+      }
+      if (autoAttemptsRef.current < 3) {
+        autoAttemptsRef.current += 1;
+        const attempt = autoAttemptsRef.current;
+        setIsReconnecting(true);
+        if (channel.cookie && (httpStatus === 403 || httpStatus === 401 || attempt === 2)) {
+          await onRefreshTokensRef.current().catch(() => {});
+        }
+        if (!cancelled) {
+          window.setTimeout(() => {
+            if (!cancelled) setRetryCount((c) => c + 1);
+          }, attempt * 500);
+        }
+        return;
+      }
+      setBufferingDebounced(false, 0);
+      setIsReconnecting(false);
+      setStreamError({
+        code: shakaCode,
+        httpStatus,
+        title: 'Channel Unavailable',
+        message: 'Live feed could not be reached right now.',
+      });
+    };
+
+    const loadWithEngine = async (appendCookieQuery: boolean, proxyMode: StreamProxyMode) => {
+      await tearDownActiveEngines();
+      if (cancelled) return;
+      const rawTarget = channel.proxyBase ? channel.innerUrl : channel.streamUrl;
+
+      // Engine 1: Hls.js (Optimized Live Cache for Phones & Desktops)
+      if (targetEngine === 'hls') {
+        activeEngineRef.current = 'hls';
+        const BaseLoader = Hls.DefaultConfig.loader;
+        class ProxyAwareHlsLoader extends BaseLoader {
+          load(
+            context: Parameters<InstanceType<typeof BaseLoader>['load']>[0],
+            config: Parameters<InstanceType<typeof BaseLoader>['load']>[1],
+            callbacks: Parameters<InstanceType<typeof BaseLoader>['load']>[2]
+          ) {
+            const rewrittenUrl = rewriteUriForProxyMode(
+              context.url,
+              activeChannel,
+              proxyMode,
+              appendCookieQuery
+            );
+            super.load({ ...context, url: rewrittenUrl }, config, callbacks);
+          }
+        }
+
+        const hls = new Hls({
+          lowLatencyMode: true,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: 8,
+          maxBufferLength: 12,       // Low memory consumption for phones
+          maxMaxBufferLength: 24,
+          backBufferLength: 10,
+          maxBufferHole: 0.5,
+          highBufferWatchdogPeriod: 2,
+          nudgeMaxRetry: 10,
+          manifestLoadingMaxRetry: 4,
+          manifestLoadingRetryDelay: 800,
+          levelLoadingMaxRetry: 4,
+          levelLoadingRetryDelay: 800,
+          fragLoadingMaxRetry: 6,
+          fragLoadingRetryDelay: 800,
+          enableWorker: true,
+          startFragPrefetch: true,
+          loader: ProxyAwareHlsLoader as unknown as typeof Hls.DefaultConfig.loader,
+        });
+
+        hlsRef.current = hls;
+
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (cancelled || hlsRef.current !== hls) return;
+          autoAttemptsRef.current = 0;
+          lastTimeProgressAtRef.current = Date.now();
+          refreshTracksInfo();
+          setBufferingDebounced(false, 0);
+          setIsReconnecting(false);
+          attemptAutoplay();
+        });
+
+        hls.on(Hls.Events.LEVEL_SWITCHED, () => {
+          if (!cancelled && hlsRef.current === hls) refreshTracksInfo();
+        });
+
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+          if (!cancelled && hlsRef.current === hls) refreshTracksInfo();
+        });
+
+        hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
+          if (!cancelled && hlsRef.current === hls) refreshTracksInfo();
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (cancelled || hlsRef.current !== hls) return;
+          if (!data.fatal) {
+            if (
+              data.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR &&
+              hlsMediaRecoveryCountRef.current < 2
+            ) {
+              hlsMediaRecoveryCountRef.current += 1;
+              hls.swapAudioCodec();
+              hls.recoverMediaError();
+            }
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            if (hlsMediaRecoveryCountRef.current < 2) {
+              hlsMediaRecoveryCountRef.current += 1;
+              if (hlsMediaRecoveryCountRef.current === 2) {
+                hls.swapAudioCodec();
+              }
+              hls.recoverMediaError();
+              return;
+            }
+          }
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          }
+          const httpStatus = data.response?.code ? Number(data.response.code) : undefined;
+          handleLoadFailure(proxyMode, httpStatus).catch(() => {});
+        });
+
+        hls.attachMedia(video);
+        hls.loadSource(rawTarget);
+        return;
+      }
+
+      // Engine 2: Shaka Player (ClearKey DRM & MPD Dash)
+      if (targetEngine === 'shaka') {
+        activeEngineRef.current = 'shaka';
+        let caps: BrowserMediaCapabilities | null = capabilitiesRef.current;
+        try {
+          caps = await detectBrowserCapabilities();
+          capabilitiesRef.current = caps;
+          if (cancelled) return;
+          if (!shakaAttachedRef.current) {
+            await shakaPlayer.attach(video);
+            shakaAttachedRef.current = true;
+          }
+          if (cancelled) return;
+          await shakaPlayer.unload();
+          if (cancelled) return;
+          shakaPlayer.resetConfiguration();
+          const netEngine = shakaPlayer.getNetworkingEngine();
+          if (netEngine) {
+            netEngine.clearAllRequestFilters();
+            netEngine.clearAllResponseFilters();
+            netEngine.registerRequestFilter((type, request) => {
+              const reqType = shaka.net.NetworkingEngine.RequestType;
+              if (
+                type !== reqType.MANIFEST &&
+                type !== reqType.SEGMENT &&
+                type !== reqType.KEY
+              ) {
+                return;
+              }
+              request.uris = request.uris.map((uri) =>
+                rewriteUriForProxyMode(uri, channel, proxyMode, appendCookieQuery)
+              );
+            });
+            netEngine.registerResponseFilter((type, response) => {
+              if (type !== shaka.net.NetworkingEngine.RequestType.MANIFEST) return;
+              const finalUrl = response.headers['x-final-url'] || response.headers['X-Final-Url'];
+              if (finalUrl) {
+                response.uri = finalUrl;
+              } else if (channel.manifestType === 'mpd' && channel.innerUrl) {
+                response.uri = channel.innerUrl;
+              }
+            });
+          }
+          const retryParameters: shaka.extern.RetryParameters = {
+            maxAttempts: 4,
+            baseDelay: 400,
+            backoffFactor: 1.5,
+            fuzzFactor: 0.3,
+            timeout: 16000,
+            stallTimeout: 10000,
+            connectionTimeout: 10000,
+          };
+          const preferredVideoCodecs =
+            !caps.hevcSupported || forceAvcOnlyRef.current ? ['avc1'] : [];
+          const preferredAudioCodecs =
+            caps.ac3Supported || caps.eac3Supported ? [] : ['mp4a.40.2', 'mp4a.40.5'];
+          shakaPlayer.configure({
+            drm: {
+              clearKeys,
+            },
+            preferredAudioLanguage: 'hi',
+            preferredVideoCodecs,
+            preferredAudioCodecs,
+            abr: {
+              enabled: true,
+              defaultBandwidthEstimate: 2_600_000,
+            },
+            streaming: {
+              bufferingGoal: 15,
+              rebufferingGoal: 1.5,
+              segmentPrefetchLimit: 2,
+              stallEnabled: true,
+              stallThreshold: 2.0,
+              gapDetectionThreshold: 0.3,
+              gapJumpTimerTime: 0.3,
+              allowMediaSourceRecoveries: true,
+              ignoreTextStreamFailures: true,
+              alwaysStreamText: false,
+              retryParameters,
+            },
+            manifest: {
+              dash: {
+                ignoreMinBufferTime: true,
+                autoCorrectDrift: true,
+              },
+              hls: {
+                ignoreTextStreamFailures: true,
+              },
+              retryParameters,
+            },
+          });
+          await shakaPlayer.load(rawTarget);
+          if (cancelled) return;
+          autoAttemptsRef.current = 0;
+          lastTimeProgressAtRef.current = Date.now();
+          refreshTracksInfo();
+          setBufferingDebounced(false, 0);
+          setIsReconnecting(false);
+          await attemptAutoplay();
+        } catch (err: unknown) {
+          if (cancelled) return;
+          const shakaErr = err as { code?: number; data?: unknown[] };
+          const httpStatus =
+            shakaErr?.code === 1001 && Array.isArray(shakaErr.data)
+              ? Number(shakaErr.data[1])
+              : undefined;
+          await handleLoadFailure(proxyMode, httpStatus, shakaErr?.code);
+        }
+        return;
+      }
+
+      // Engine 3: Native Fallback (Safari HLS)
+      activeEngineRef.current = 'native';
+      video.src = rewriteUriForProxyMode(rawTarget, channel, proxyMode, appendCookieQuery);
+      autoAttemptsRef.current = 0;
+      lastTimeProgressAtRef.current = Date.now();
+      setBufferingDebounced(false, 0);
+      setIsReconnecting(false);
+      await attemptAutoplay();
+    };
+
+    const initialProxyMode = getInitialProxyMode(channel);
+    loadWithEngine(false, initialProxyMode).catch(() => {});
 
     return () => {
       cancelled = true;
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        hlsRef.current = null;
+      }
     };
-  }, [playerReady, channel?.id, channel?.streamUrl, retryCount, refreshTracksInfo]);
+  }, [playerReady, channel?.id, channel?.streamUrl, retryCount, refreshTracksInfo, setBufferingDebounced]);
 
-  // Fullscreen Sync
+  // Fullscreen sync (supports iOS Webkit Safari and Desktop)
   useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const isFs = Boolean(
+        document.fullscreenElement ||
+          (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement
+      );
+      setIsFullscreen(isFs);
+    };
     document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+    };
   }, []);
 
-  // Explicit Play/Pause button action (tracks userPausedRef so watchdog respects manual pause)
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -886,16 +1214,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     scheduleHideControls();
   }, [scheduleHideControls]);
 
-  // Tap/Click on Video Surface:
-  // - On Touch / Mobile (< 768px or touch device): ONLY toggle OSD controls (never accidentally pause!)
-  // - On Desktop Mouse: toggle Play/Pause
+  // Touch & Click Surface Behavior
   const handleVideoSurfaceClick = useCallback(
     (e: React.MouseEvent<HTMLVideoElement>) => {
-      const isTouchLike =
+      const isTouchDevice =
         (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches) ||
         window.innerWidth < 768;
-
-      if (isTouchLike) {
+      if (isTouchDevice) {
         if (showControls) {
           setActiveMenu('none');
           setShowControls(false);
@@ -921,14 +1246,24 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     scheduleHideControls();
   }, [scheduleHideControls]);
 
+  // Cross-Platform Fullscreen (Android, iPhone Safari & PC)
   const toggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
-    if (!el) return;
+    const video = videoRef.current;
+    if (!el && !video) return;
+
     try {
       if (!document.fullscreenElement) {
-        await el.requestFullscreen?.();
+        if (el?.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if ((video as unknown as { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen) {
+          // Native iOS Safari video fullscreen
+          (video as unknown as { webkitEnterFullscreen: () => void }).webkitEnterFullscreen();
+        }
       } else {
-        await document.exitFullscreen?.();
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
       }
     } catch {
       // ignore
@@ -940,7 +1275,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (document.activeElement?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea') return;
-
       if (e.key === ' ' || e.key === 'k') {
         e.preventDefault();
         togglePlay();
@@ -985,10 +1319,22 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const jumpToLive = () => {
-    const player = playerRef.current;
     const video = videoRef.current;
-    if (!player || !video) return;
+    if (!video) return;
     userPausedRef.current = false;
+    if (activeEngineRef.current === 'hls' && hlsRef.current) {
+      const syncPos = hlsRef.current.liveSyncPosition;
+      if (typeof syncPos === 'number' && Number.isFinite(syncPos)) {
+        video.currentTime = syncPos;
+      } else if (video.seekable.length > 0) {
+        video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 2);
+      }
+      video.play().catch(() => {});
+      scheduleHideControls();
+      return;
+    }
+    const player = playerRef.current;
+    if (!player) return;
     const range = player.seekRange();
     if (range.end > 0) {
       video.currentTime = Math.max(range.start, range.end - 2);
@@ -998,6 +1344,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const selectQuality = (trackId: number | 'auto') => {
+    if (activeEngineRef.current === 'hls' && hlsRef.current) {
+      const hls = hlsRef.current;
+      if (trackId === 'auto') {
+        hls.currentLevel = -1;
+        setAutoQuality(true);
+      } else {
+        hls.currentLevel = trackId;
+        const lvl = hls.levels[trackId];
+        setAutoQuality(false);
+        if (lvl?.height) {
+          setCurrentResolution(`${lvl.height}p · ${((lvl.bitrate || 0) / 1_000_000).toFixed(1)}M`);
+        }
+      }
+      setActiveMenu('none');
+      scheduleHideControls();
+      return;
+    }
     const player = playerRef.current;
     if (!player) return;
     if (trackId === 'auto') {
@@ -1017,6 +1380,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const selectAudioLanguage = (lang: string) => {
+    if (activeEngineRef.current === 'hls' && hlsRef.current) {
+      const hls = hlsRef.current;
+      const idx = hls.audioTracks.findIndex(
+        (t) => (t.lang || t.name || '').toLowerCase() === lang.toLowerCase()
+      );
+      if (idx >= 0) {
+        hls.audioTrack = idx;
+        setActiveAudioLang(lang);
+      }
+      setActiveMenu('none');
+      scheduleHideControls();
+      return;
+    }
     const player = playerRef.current;
     if (!player) return;
     player.selectAudioLanguage(lang);
@@ -1075,7 +1451,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const progressPct = nowProg ? getProgressPercent(nowProg.start, nowProg.stop, nowMs) : 0;
   const osdVisible =
     showControls || !isPlaying || Boolean(streamError) || guideDrawerOpen || activeMenu !== 'none';
-
   const activeAudioLabel =
     audioTracks.find((a) => a.code === activeAudioLang)?.label ||
     (activeAudioLang ? formatAudioLabel(activeAudioLang) : 'Audio');
@@ -1091,12 +1466,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }}
       className={`relative w-full bg-[#0C0B0B] overflow-hidden select-none ${
         isFullscreen
-          ? 'h-[100dvh] rounded-none'
+          ? 'fixed inset-0 z-50 h-[100dvh] w-[100vw] rounded-none'
           : theaterMode
-          ? 'aspect-video max-h-[72dvh] lg:rounded-[26px] border-y lg:border border-white/[0.16] shadow-[0_24px_64px_-16px_rgba(0,0,0,0.75)]'
-          : 'aspect-video max-h-[58dvh] lg:rounded-[26px] border-y lg:border border-white/[0.16] shadow-[0_24px_64px_-16px_rgba(0,0,0,0.75)]'
+          ? 'aspect-video max-h-[72dvh] lg:rounded-[24px] border-y lg:border border-white/[0.14] shadow-[0_24px_64px_-16px_rgba(0,0,0,0.8)]'
+          : 'aspect-video max-h-[58dvh] lg:rounded-[24px] border-y lg:border border-white/[0.14] shadow-[0_24px_64px_-16px_rgba(0,0,0,0.8)]'
       }`}
     >
+      {/* Video Surface */}
       <video
         ref={videoRef}
         playsInline
@@ -1104,7 +1480,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         className="w-full h-full object-contain bg-black cursor-pointer"
       />
 
-      {/* Empty Idle Screen */}
+      {/* Empty State Screen */}
       {!channel && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#141312] text-white/60 p-4 text-center">
           <div className="w-12 h-12 rounded-2xl border border-white/[0.14] bg-white/[0.06] flex items-center justify-center mb-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
@@ -1114,46 +1490,43 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Minimalist Frosted Tuning / Auto-Reconnecting Pill */}
+      {/* Minimal Frosted Loading Pill */}
       {channel && (isBuffering || isReconnecting) && !streamError && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none z-10">
-          <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-[#222120]/80 border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-2xl">
+        <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none z-10">
+          <div className="flex items-center gap-2.5 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-[#181716]/85 border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_12px_28px_rgba(0,0,0,0.6)] backdrop-blur-2xl">
             <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
-            <span className="text-[11.5px] font-medium tracking-[-0.01em] text-white/95">
-              {isReconnecting ? `Reconnecting ${channel.name}…` : `Tuning ${channel.name}`}
+            <span className="text-[11px] sm:text-[12px] font-medium tracking-[-0.01em] text-white/95">
+              {isReconnecting ? `Reconnecting…` : `Tuning ${channel.name}`}
             </span>
           </div>
         </div>
       )}
 
-      {/* Autoplay Unmute Pill */}
+      {/* Autoplay Unmute Hint */}
       {autoplayMutedHint && isPlaying && !streamError && (
         <button
           type="button"
           onClick={toggleMute}
-          className="absolute top-14 sm:top-16 right-3 sm:right-4 z-20 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#141312] text-xs font-semibold shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
+          className="absolute top-14 sm:top-16 right-3 sm:right-4 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-[#141312] text-xs font-semibold shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
         >
           <VolumeX className="w-3.5 h-3.5" />
           <span>Tap to Unmute</span>
         </button>
       )}
 
-      {/* Sleek Compact Frosted Overlay when Stream Fails after Auto-Retries */}
+      {/* Persistent Error Card */}
       {channel && streamError && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#141312]/75 backdrop-blur-xl p-3 sm:p-5">
-          <div className="w-full max-w-[330px] rounded-[24px] border border-white/[0.18] bg-[#222120]/88 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-3xl text-center">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#141312]/80 backdrop-blur-xl p-4">
+          <div className="w-full max-w-[320px] rounded-[22px] border border-white/[0.18] bg-[#222120]/90 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-3xl text-center">
             <div className="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-full border border-amber-300/25 bg-amber-400/15 text-amber-200">
               <AlertCircle className="h-4 w-4" />
             </div>
-
-            <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-white">
+            <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-white">
               {streamError.title}
             </h3>
-            <p className="mt-1 text-[11.5px] text-white/55 leading-relaxed">
+            <p className="mt-1 text-[11px] text-white/55 leading-relaxed">
               {streamError.message}
             </p>
-
-            {/* Primary Compact Action Pills */}
             <div className="mt-3.5 flex items-center justify-center gap-2">
               <button
                 type="button"
@@ -1166,12 +1539,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   }
                 }}
                 disabled={refreshingTokens}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-[11.5px] font-semibold text-[#141312] shadow-[0_4px_14px_rgba(255,255,255,0.22)] transition-all hover:bg-white/90 active:scale-95 disabled:opacity-60"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-[11.5px] font-semibold text-[#141312] shadow-[0_4px_14px_rgba(255,255,255,0.2)] transition-all hover:bg-white/90 active:scale-95 disabled:opacity-60"
               >
                 <RefreshCw className={`h-3 w-3 ${refreshingTokens ? 'animate-spin' : ''}`} />
                 <span>{refreshingTokens ? 'Syncing…' : 'Retry'}</span>
               </button>
-
               <button
                 type="button"
                 onClick={onNextChannel}
@@ -1181,8 +1553,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 <span>Next</span>
               </button>
             </div>
-
-            {/* Compact Server Switcher Pills */}
             {onSelectSource && sources && sources.length > 1 && (
               <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center justify-center gap-1.5 flex-wrap">
                 {sources
@@ -1192,7 +1562,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       key={s.id}
                       type="button"
                       onClick={() => onSelectSource(s.id as PlaylistSourceId)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-white/[0.12] bg-white/[0.06] hover:bg-white hover:text-[#141312] text-[10.5px] font-medium text-white/80 transition-colors"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-white/[0.12] bg-white/[0.06] hover:bg-white hover:text-[#141312] text-[10px] font-medium text-white/80 transition-colors"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                       <span>{s.label}</span>
@@ -1204,15 +1574,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* TOP SET-TOP BOX OSD BAR */}
+      {/* TOP HEADER OSD BAR */}
       {channel && !streamError && (
         <div
-          className={`absolute top-0 inset-x-0 z-10 px-3 py-2.5 sm:p-4 bg-gradient-to-b from-black/80 via-black/35 to-transparent transition-opacity duration-200 ${
-            osdVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute top-0 inset-x-0 z-10 px-3 py-2.5 sm:p-4 bg-gradient-to-b from-black/85 via-black/40 to-transparent transition-opacity duration-200 ${
+            osdVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <ChannelLogo
                 src={channel.logo}
                 name={channel.name}
@@ -1224,10 +1594,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   <span className="text-[11px] sm:text-xs font-semibold text-white/55 tabular-nums shrink-0">
                     {channel.channelNo}
                   </span>
-                  <h2 className="text-[13px] sm:text-[15.5px] font-semibold tracking-[-0.015em] text-white truncate">
+                  <h2 className="text-[13px] sm:text-[15px] font-semibold tracking-[-0.015em] text-white truncate">
                     {channel.name}
                   </h2>
-                
                 </div>
                 <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-white/60 mt-0.5">
                   <span>{channel.language}</span>
@@ -1248,7 +1617,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 </div>
               </div>
             </div>
-
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -1257,16 +1625,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   scheduleHideControls();
                 }}
                 title="In-Player Channel Guide"
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[11px] sm:text-xs font-medium backdrop-blur-xl transition-all active:scale-95 ${
+                className={`inline-flex items-center gap-1.5 h-7 sm:h-8 px-2.5 sm:px-3 rounded-full border text-[11px] sm:text-xs font-medium backdrop-blur-xl transition-all active:scale-95 ${
                   guideDrawerOpen
                     ? 'bg-white text-[#141312] border-white font-semibold'
-                    : 'bg-[#222120]/70 hover:bg-white/[0.16] border-white/[0.16] text-white/90'
+                    : 'bg-[#222120]/75 hover:bg-white/[0.16] border-white/[0.16] text-white/90'
                 }`}
               >
                 <ListVideo className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Channels</span>
+                <span className="hidden sm:inline">Guide</span>
               </button>
-
               <button
                 type="button"
                 onClick={handleCopyStream}
@@ -1279,12 +1646,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   <Copy className="w-3.5 h-3.5" />
                 )}
               </button>
-
               <button
                 type="button"
                 onClick={() => onToggleFavorite(channel.id)}
                 title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
-                className={`w-8 h-8 rounded-full border backdrop-blur-xl flex items-center justify-center transition-all active:scale-95 ${
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border backdrop-blur-xl flex items-center justify-center transition-all active:scale-95 ${
                   isFavorite
                     ? 'bg-white/[0.18] border-white/40 text-amber-300'
                     : 'bg-[#222120]/70 hover:bg-white/[0.16] border-white/[0.16] text-white/80 hover:text-white'
@@ -1301,11 +1667,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* BOTTOM SET-TOP BOX BANNER + CONTROLS */}
+      {/* BOTTOM CONTROLS & EPG OSD BAR */}
       {channel && !streamError && (
         <div
-          className={`absolute bottom-0 inset-x-0 z-10 px-3 sm:px-4 pb-2.5 sm:pb-3.5 pt-8 sm:pt-12 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 ${
-            osdVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute bottom-0 inset-x-0 z-10 px-2.5 sm:px-4 pb-2 sm:pb-3.5 pt-8 bg-gradient-to-t from-black/95 via-black/60 to-transparent transition-opacity duration-200 ${
+            osdVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
         >
           {/* Floating Now/Next Program Ribbon */}
@@ -1313,14 +1679,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             <div
               className={`${
                 isFullscreen ? 'block' : 'hidden sm:block'
-              } mb-2.5 rounded-2xl bg-[#222120]/75 backdrop-blur-2xl border border-white/[0.14] px-3.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]`}
+              } mb-2 rounded-2xl bg-[#222120]/80 backdrop-blur-2xl border border-white/[0.14] px-3.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]`}
             >
               <div className="flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-300 shrink-0">
                     Now
                   </span>
-                  <span className="font-semibold text-white truncate">
+                  <span className="font-medium text-white truncate">
                     {nowProg ? nowProg.title : 'Live Broadcast'}
                   </span>
                   {nowProg && (
@@ -1335,21 +1701,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       {formatRemaining(nowProg.stop, nowMs)}
                     </span>
                   )}
-                  {nextProg && (
-                    <span className="hidden md:inline text-white/55 truncate max-w-[240px]">
-                      <span className="text-white/70 font-medium">Next:</span>{' '}
-                      <span className="text-white/95">{nextProg.title}</span>{' '}
-                      <span className="tabular-nums text-white/50">
-                        ({formatTimeIST(nextProg.start)})
-                      </span>
-                    </span>
-                  )}
                 </div>
               </div>
               {nowProg && (
-                <div className="w-full h-[3px] rounded-full bg-white/[0.14] overflow-hidden mt-1.5">
+                <div className="w-full h-[2.5px] rounded-full bg-white/[0.14] overflow-hidden mt-1">
                   <div
-                    className="h-full rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)] transition-all duration-500"
+                    className="h-full rounded-full bg-white transition-all duration-500"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
@@ -1357,36 +1714,34 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             </div>
           )}
 
-          {/* Primary Media Control Bar */}
-          <div className="flex items-center justify-between gap-1.5 sm:gap-2">
-            {/* Left Controls: Play/Pause, Channel Zap, Volume, Live Edge */}
+          {/* Primary Control Bar */}
+          <div className="flex items-center justify-between gap-1 sm:gap-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={togglePlay}
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-[#141312] hover:bg-white/90 flex items-center justify-center shadow-[0_4px_14px_rgba(255,255,255,0.22)] transition-all active:scale-95"
-                title="Play / Pause (Space)"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white text-[#141312] hover:bg-white/90 flex items-center justify-center shadow-[0_4px_14px_rgba(255,255,255,0.2)] transition-all active:scale-95"
+                title="Play / Pause"
               >
                 {isPlaying ? (
-                  <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
+                  <Pause className="w-3.5 h-3.5 fill-current" />
                 ) : (
-                  <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5" />
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                 )}
               </button>
-
-              <div className="flex items-center bg-[#222120]/75 backdrop-blur-xl rounded-full p-0.5 border border-white/[0.15]">
+              <div className="flex items-center bg-[#222120]/75 backdrop-blur-xl rounded-full p-0.5 border border-white/[0.14]">
                 <button
                   type="button"
                   onClick={() => {
                     onPrevChannel();
                     scheduleHideControls();
                   }}
-                  title="Previous Channel (Arrow Up)"
+                  title="Previous Channel"
                   className="p-1 sm:p-1.5 rounded-full hover:bg-white/15 text-white/90 hover:text-white transition-colors"
                 >
-                  <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <ChevronUp className="w-3.5 h-3.5" />
                 </button>
-                <span className="text-[10px] font-semibold text-white/60 px-1 tabular-nums">
+                <span className="text-[10px] font-semibold text-white/60 px-0.5 sm:px-1 tabular-nums">
                   CH
                 </span>
                 <button
@@ -1395,19 +1750,18 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     onNextChannel();
                     scheduleHideControls();
                   }}
-                  title="Next Channel (Arrow Down)"
+                  title="Next Channel"
                   className="p-1 sm:p-1.5 rounded-full hover:bg-white/15 text-white/90 hover:text-white transition-colors"
                 >
-                  <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <ChevronDown className="w-3.5 h-3.5" />
                 </button>
               </div>
-
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={toggleMute}
-                  title="Mute / Unmute (M)"
-                  className="w-8 h-8 rounded-full bg-[#222120]/70 hover:bg-white/15 border border-white/[0.14] backdrop-blur-xl text-white/90 hover:text-white flex items-center justify-center transition-colors"
+                  title="Mute / Unmute"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#222120]/70 hover:bg-white/15 border border-white/[0.14] backdrop-blur-xl text-white/90 hover:text-white flex items-center justify-center transition-colors"
                 >
                   {isMuted || volume === 0 ? (
                     <VolumeX className="w-3.5 h-3.5 text-white/65" />
@@ -1423,23 +1777,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   value={isMuted ? 0 : volume}
                   onChange={(e) => handleVolumeSlider(Number(e.target.value))}
                   aria-label="Volume"
-                  className="hidden sm:block w-20 tv-slider"
+                  className="hidden md:block w-16 lg:w-20 tv-slider"
                 />
               </div>
-
               <button
                 type="button"
                 onClick={jumpToLive}
-                className="px-2.5 h-8 rounded-full bg-[#222120]/75 hover:bg-white/15 border border-white/[0.15] backdrop-blur-xl text-white/95 text-[10.5px] sm:text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
-                title="Sync to Live Edge"
+                className="px-2 sm:px-2.5 h-7 sm:h-8 rounded-full bg-[#222120]/75 hover:bg-white/15 border border-white/[0.14] backdrop-blur-xl text-white/95 text-[10.5px] font-semibold flex items-center gap-1.5 transition-colors"
+                title="Sync to Live"
               >
                 <Radio className="w-3 h-3 text-emerald-400" />
                 <span>Live</span>
               </button>
             </div>
 
-            {/* Right Controls: Multi-Audio (Hindi/Tamil/Telugu), Quality, Theater, PiP, Fullscreen */}
-            <div className="flex items-center gap-1.5 relative">
+            <div className="flex items-center gap-1 sm:gap-1.5 relative">
               {audioTracks.length > 1 && (
                 <div className="relative">
                   <button
@@ -1448,15 +1800,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       setActiveMenu(activeMenu === 'audio' ? 'none' : 'audio');
                       scheduleHideControls();
                     }}
-                    className="flex items-center gap-1.5 px-2.5 sm:px-3 h-8 rounded-full bg-[#222120]/75 hover:bg-white/15 border border-white/[0.16] backdrop-blur-xl text-[11px] font-medium text-white transition-colors"
+                    className="flex items-center gap-1 px-2 sm:px-2.5 h-7 sm:h-8 rounded-full bg-[#222120]/75 hover:bg-white/15 border border-white/[0.14] backdrop-blur-xl text-[10.5px] sm:text-[11px] font-medium text-white transition-colors"
                     title="Audio Language"
                   >
-                    <Languages className="w-3.5 h-3.5 text-white/80" />
-                    <span className="max-w-[64px] truncate">{activeAudioLabel}</span>
+                    <Languages className="w-3 h-3 text-white/80" />
+                    <span className="max-w-[48px] sm:max-w-[64px] truncate">{activeAudioLabel}</span>
                   </button>
                   {activeMenu === 'audio' && (
-                    <div className="absolute bottom-10 right-0 w-40 rounded-2xl border border-white/[0.18] bg-[#222120]/92 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-3xl z-30">
-                      <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/45">
+                    <div className="absolute bottom-9 right-0 w-36 sm:w-40 max-h-44 overflow-y-auto rounded-2xl border border-white/[0.18] bg-[#222120]/95 p-1 shadow-2xl backdrop-blur-3xl z-30">
+                      <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/45">
                         Audio Track
                       </p>
                       <div className="space-y-0.5 mt-0.5">
@@ -1467,7 +1819,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                               key={track.code}
                               type="button"
                               onClick={() => selectAudioLanguage(track.code)}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
+                              className={`w-full flex items-center justify-between px-2 py-1 rounded-xl text-xs transition-colors ${
                                 selected
                                   ? 'bg-white text-[#141312] font-semibold'
                                   : 'text-white/85 hover:bg-white/10 font-medium'
@@ -1492,24 +1844,24 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       setActiveMenu(activeMenu === 'quality' ? 'none' : 'quality');
                       scheduleHideControls();
                     }}
-                    className="flex items-center gap-1.5 px-2.5 sm:px-3 h-8 rounded-full bg-[#222120]/75 hover:bg-white/15 border border-white/[0.16] backdrop-blur-xl text-[11px] font-medium text-white transition-colors"
+                    className="flex items-center gap-1 px-2 sm:px-2.5 h-7 sm:h-8 rounded-full bg-[#222120]/75 hover:bg-white/15 border border-white/[0.14] backdrop-blur-xl text-[10.5px] sm:text-[11px] font-medium text-white transition-colors"
                     title="Stream Quality"
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-white/80" />
+                    <SlidersHorizontal className="w-3 h-3 text-white/80" />
                     <span className="tabular-nums">
                       {autoQuality ? 'Auto' : currentResolution.split(' ')[0] || 'HD'}
                     </span>
                   </button>
                   {activeMenu === 'quality' && (
-                    <div className="absolute bottom-10 right-0 w-44 rounded-2xl border border-white/[0.18] bg-[#222120]/92 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-3xl z-30">
-                      <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/45">
-                        Video Quality
+                    <div className="absolute bottom-9 right-0 w-36 sm:w-40 max-h-44 overflow-y-auto rounded-2xl border border-white/[0.18] bg-[#222120]/95 p-1 shadow-2xl backdrop-blur-3xl z-30">
+                      <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                        Quality
                       </p>
                       <div className="space-y-0.5 mt-0.5">
                         <button
                           type="button"
                           onClick={() => selectQuality('auto')}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
+                          className={`w-full flex items-center justify-between px-2 py-1 rounded-xl text-xs transition-colors ${
                             autoQuality
                               ? 'bg-white text-[#141312] font-semibold'
                               : 'text-white/85 hover:bg-white/10 font-medium'
@@ -1523,7 +1875,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                             key={q.id}
                             type="button"
                             onClick={() => selectQuality(q.id)}
-                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
+                            className={`w-full flex items-center justify-between px-2 py-1 rounded-xl text-xs transition-colors ${
                               !autoQuality && q.active
                                 ? 'bg-white text-[#141312] font-semibold'
                                 : 'text-white/85 hover:bg-white/10 font-medium'
@@ -1544,11 +1896,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={onToggleTheater}
-                title={theaterMode ? 'Standard Layout' : 'Expanded Player'}
+                title={theaterMode ? 'Standard Mode' : 'Expanded Player'}
                 className={`hidden xl:flex w-8 h-8 rounded-full border backdrop-blur-xl items-center justify-center transition-colors ${
                   theaterMode
                     ? 'bg-white text-[#141312] border-white'
-                    : 'bg-[#222120]/70 hover:bg-white/15 border-white/[0.15] text-white/85 hover:text-white'
+                    : 'bg-[#222120]/70 hover:bg-white/15 border-white/[0.14] text-white/85 hover:text-white'
                 }`}
               >
                 <RectangleHorizontal className="w-3.5 h-3.5" />
@@ -1558,7 +1910,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 type="button"
                 onClick={togglePiP}
                 title="Picture-in-Picture"
-                className="hidden sm:flex w-8 h-8 rounded-full bg-[#222120]/70 hover:bg-white/15 border border-white/[0.15] backdrop-blur-xl text-white/85 hover:text-white items-center justify-center transition-colors"
+                className="hidden sm:flex w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#222120]/70 hover:bg-white/15 border border-white/[0.14] backdrop-blur-xl text-white/85 hover:text-white items-center justify-center transition-colors"
               >
                 <PictureInPicture2 className="w-3.5 h-3.5" />
               </button>
@@ -1566,8 +1918,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                title="Fullscreen (F)"
-                className="w-8 h-8 rounded-full bg-[#222120]/75 hover:bg-white/20 border border-white/[0.16] backdrop-blur-xl text-white flex items-center justify-center transition-colors"
+                title="Fullscreen"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#222120]/75 hover:bg-white/20 border border-white/[0.16] backdrop-blur-xl text-white flex items-center justify-center transition-colors"
               >
                 {isFullscreen ? (
                   <Minimize className="w-3.5 h-3.5" />
@@ -1580,33 +1932,32 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* IN-PLAYER FROSTED CHANNEL GUIDE DRAWER */}
+      {/* MOBILE-RESPONSIVE CHANNEL GUIDE DRAWER */}
       {guideDrawerOpen && (
         <div className="absolute inset-0 z-30 flex justify-end">
           <div
-            className="flex-1 bg-black/45 backdrop-blur-[2px]"
+            className="flex-1 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setGuideDrawerOpen(false)}
           />
-          <aside className="w-[88%] sm:w-96 h-full bg-[#1C1B1A]/90 backdrop-blur-3xl border-l border-white/[0.16] flex flex-col shadow-[-20px_0_50px_rgba(0,0,0,0.75)]">
-            <div className="px-4 py-3 border-b border-white/[0.1] flex items-center justify-between gap-2 shrink-0">
+          <aside className="w-[84vw] max-w-[340px] sm:w-88 h-full bg-[#181716]/95 backdrop-blur-3xl border-l border-white/[0.14] flex flex-col shadow-2xl">
+            <div className="px-3.5 py-3 border-b border-white/[0.1] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-white">
-                  Channel Guide
+                  Live Channels
                 </h3>
-                <p className="text-[11px] text-white/50 truncate tabular-nums">
+                <p className="text-[10.5px] text-white/50 truncate tabular-nums">
                   {activeCategory.label} · {drawerChannels.length}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setGuideDrawerOpen(false)}
-                aria-label="Close Channel Guide"
+                aria-label="Close Guide"
                 className="w-7 h-7 rounded-full border border-white/[0.14] bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center text-white/80 hover:text-white transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-
             <div className="px-3 py-2 border-b border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
               {quickCategories.map((cat) => {
                 const active =
@@ -1616,7 +1967,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     key={`${cat.type}_${cat.value}`}
                     type="button"
                     onClick={() => onSelectCategory(cat)}
-                    className={`shrink-0 px-3 py-1 rounded-full text-[11px] transition-colors ${
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] transition-colors ${
                       active
                         ? 'bg-white text-[#141312] font-semibold'
                         : 'border border-white/[0.1] bg-white/[0.06] text-white/75 hover:bg-white/[0.14] hover:text-white font-medium'
@@ -1627,16 +1978,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 );
               })}
             </div>
-
             <div className="px-3 py-2 border-b border-white/[0.08] shrink-0">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-white/45 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={drawerFilter}
                   onChange={(e) => setDrawerFilter(e.target.value)}
-                  placeholder="Filter channels or shows..."
-                  className="w-full h-8 rounded-full bg-white/[0.08] border border-white/[0.14] focus:border-white/30 pl-9 pr-8 text-xs text-white placeholder:text-white/45 outline-none"
+                  placeholder="Filter channel..."
+                  className="w-full h-7 sm:h-8 rounded-full bg-white/[0.08] border border-white/[0.12] focus:border-white/30 pl-8 pr-7 text-xs text-white placeholder:text-white/45 outline-none"
                 />
                 {drawerFilter && (
                   <button
@@ -1644,12 +1994,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     onClick={() => setDrawerFilter('')}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/50 hover:text-white"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
               </div>
             </div>
-
             <div className="flex-1 overflow-y-auto p-2 space-y-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {drawerChannels.map((ch) => {
                 const isCurrent = ch.id === channel?.id;
@@ -1663,26 +2012,26 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       onSelectChannel(ch);
                       scheduleHideControls();
                     }}
-                    className={`w-full min-h-[48px] flex items-center gap-2.5 px-2.5 py-2 rounded-2xl text-left border transition-all ${
+                    className={`w-full min-h-[46px] flex items-center gap-2 px-2.5 py-1.5 rounded-2xl text-left border transition-all ${
                       isCurrent
-                        ? 'bg-white/[0.14] border-white/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                        : 'bg-white/[0.03] hover:bg-white/[0.09] border-transparent hover:border-white/[0.14]'
+                        ? 'bg-white/[0.15] border-white/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                        : 'bg-white/[0.02] hover:bg-white/[0.08] border-transparent hover:border-white/[0.12]'
                     }`}
                   >
-                    <span className="w-8 text-[11px] font-semibold text-white/45 tabular-nums shrink-0">
+                    <span className="w-7 text-[10.5px] font-semibold text-white/45 tabular-nums shrink-0">
                       {ch.channelNo}
                     </span>
-                    <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
+                    <ChannelLogo src={ch.logo} name={ch.name} size="xs" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs font-semibold text-white truncate">{ch.name}</span>
                         {ch.isHD && (
-                          <span className="px-1.5 py-px rounded border border-white/[0.14] bg-white/[0.07] text-[9px] text-white/75 font-semibold shrink-0">
+                          <span className="px-1 py-px rounded border border-white/[0.14] bg-white/[0.07] text-[8.5px] text-white/75 font-semibold shrink-0">
                             HD
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-white/55 truncate mt-0.5">
+                      <p className="text-[10px] text-white/50 truncate mt-0.5">
                         {chNow ? chNow.title : `${ch.language} · ${ch.genre}`}
                       </p>
                     </div>
