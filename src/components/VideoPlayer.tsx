@@ -267,7 +267,26 @@ function choosePlaybackEngine(channel: Channel, hasClearKey: boolean): PlaybackE
   return 'native';
 }
 
+function canPlayDirectWithQueryToken(channel: Channel): boolean {
+  const target = channel.innerUrl || channel.streamUrl || '';
+  const isHttpsPage =
+    typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isHttpStream = /^http:\/\//i.test(target);
+  if (isHttpsPage && isHttpStream) return false;
+  if (!/^https?:\/\//i.test(target)) return false;
+  if (!channel.cookie || !channel.cookie.includes('__hdnea__=')) return false;
+  // JioTV / VGCDN / SFlex CDNs send ACAO: * and accept ?__hdnea__=... directly from Indian browsers
+  return (
+    target.includes('cdn.jio.com') ||
+    target.includes('vgcdn.net') ||
+    target.includes('sflex.fun')
+  );
+}
+
 function getInitialProxyMode(channel: Channel): StreamProxyMode {
+  if (canPlayDirectWithQueryToken(channel)) {
+    return 'direct';
+  }
   const target = channel.innerUrl || channel.streamUrl || '';
   const isHttpsPage =
     typeof window !== 'undefined' && window.location.protocol === 'https:';
@@ -289,32 +308,36 @@ function rewriteUriForProxyMode(
   uri: string,
   channel: Channel,
   mode: StreamProxyMode,
-  appendCookieQuery: boolean
+  appendCookieQuery: boolean,
+  sourceId?: string
 ): string {
   if (!/^https?:\/\//i.test(uri)) return uri;
   if (uri.includes('/api/stream-proxy?') || uri.includes('/api/stream?')) return uri;
   if (mode === 'relay' && typeof window !== 'undefined') {
+    const srcParam = sourceId ? `&src=${encodeURIComponent(sourceId)}` : '';
     return `${window.location.origin}/api/stream-proxy?ch=${encodeURIComponent(
       channel.id
-    )}&url=${encodeURIComponent(uri)}`;
+    )}${srcParam}&url=${encodeURIComponent(uri)}`;
   }
   if (mode === 'corsproxy') {
     if (uri.startsWith('https://corsproxy.io/?')) return uri;
     return `https://corsproxy.io/?url=${encodeURIComponent(uri)}`;
   }
-  if (channel.proxyBase && !uri.startsWith(channel.proxyBase)) {
-    let target = uri;
-    if (
-      appendCookieQuery &&
-      channel.cookie &&
-      target.includes('cdn.jio.com') &&
-      !target.includes('__hdnea__=')
-    ) {
-      target += (target.includes('?') ? '&' : '?') + channel.cookie;
-    }
+
+  let target = uri;
+  if (
+    appendCookieQuery &&
+    channel.cookie &&
+    !target.includes('__hdnea__=') &&
+    (target.includes('cdn.jio.com') || target.includes('vgcdn.net') || target.includes('sflex.fun'))
+  ) {
+    target += (target.includes('?') ? '&' : '?') + channel.cookie;
+  }
+
+  if (channel.proxyBase && !target.startsWith(channel.proxyBase)) {
     return `${channel.proxyBase}${encodeURIComponent(target)}`;
   }
-  return uri;
+  return target;
 }
 
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
@@ -901,9 +924,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
     };
 
+    const triedModes = new Set<StreamProxyMode>();
+
     const getNextProxyMode = (currentMode: StreamProxyMode): StreamProxyMode | null => {
-      if (currentMode === 'direct') return 'relay';
-      if (currentMode === 'relay') return 'corsproxy';
+      if (currentMode === 'direct') {
+        if (!triedModes.has('relay')) return 'relay';
+        if (!triedModes.has('corsproxy')) return 'corsproxy';
+        return null;
+      }
+      if (currentMode === 'relay') {
+        if (canPlayDirectWithQueryToken(activeChannel) && !triedModes.has('direct')) return 'direct';
+        if (!triedModes.has('corsproxy')) return 'corsproxy';
+        return null;
+      }
       return null;
     };
 
@@ -915,7 +948,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (cancelled) return;
       const nextProxy = getNextProxyMode(proxyMode);
       if (nextProxy) {
-        await loadWithEngine(false, nextProxy);
+        const useQueryCookie = nextProxy === 'direct' && canPlayDirectWithQueryToken(activeChannel);
+        await loadWithEngine(useQueryCookie, nextProxy);
         return;
       }
       if (autoAttemptsRef.current < 3) {
@@ -943,9 +977,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
 
     const loadWithEngine = async (appendCookieQuery: boolean, proxyMode: StreamProxyMode) => {
+      triedModes.add(proxyMode);
       await tearDownActiveEngines();
       if (cancelled) return;
       const rawTarget = channel.proxyBase ? channel.innerUrl : channel.streamUrl;
+      const resolvedTarget =
+        proxyMode === 'direct'
+          ? rewriteUriForProxyMode(rawTarget, activeChannel, 'direct', appendCookieQuery, activeSourceId)
+          : rawTarget;
 
       // Engine 1: Hls.js (Optimized Live Cache for Phones & Desktops)
       if (targetEngine === 'hls') {
@@ -961,7 +1000,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               context.url,
               activeChannel,
               proxyMode,
-              appendCookieQuery
+              appendCookieQuery,
+              activeSourceId
             );
             super.load({ ...context, url: rewrittenUrl }, config, callbacks);
           }
@@ -1077,7 +1117,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 return;
               }
               request.uris = request.uris.map((uri) =>
-                rewriteUriForProxyMode(uri, channel, proxyMode, appendCookieQuery)
+                rewriteUriForProxyMode(uri, channel, proxyMode, appendCookieQuery, activeSourceId)
               );
             });
             netEngine.registerResponseFilter((type, response) => {
@@ -1138,7 +1178,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               retryParameters,
             },
           });
-          await shakaPlayer.load(rawTarget);
+          await shakaPlayer.load(resolvedTarget);
           if (cancelled) return;
           autoAttemptsRef.current = 0;
           lastTimeProgressAtRef.current = Date.now();
@@ -1160,7 +1200,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       // Engine 3: Native Fallback (Safari HLS)
       activeEngineRef.current = 'native';
-      video.src = rewriteUriForProxyMode(rawTarget, channel, proxyMode, appendCookieQuery);
+      video.src = rewriteUriForProxyMode(rawTarget, channel, proxyMode, appendCookieQuery, activeSourceId);
       autoAttemptsRef.current = 0;
       lastTimeProgressAtRef.current = Date.now();
       setBufferingDebounced(false, 0);
@@ -1169,7 +1209,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
 
     const initialProxyMode = getInitialProxyMode(channel);
-    loadWithEngine(false, initialProxyMode).catch(() => {});
+    const initialAppendCookie = initialProxyMode === 'direct' && canPlayDirectWithQueryToken(channel);
+    loadWithEngine(initialAppendCookie, initialProxyMode).catch(() => {});
 
     return () => {
       cancelled = true;

@@ -531,6 +531,7 @@ const DEFAULT_STREAM_REFERER = 'https://www.jiotv.com/';
 async function handleStreamProxy(req, res) {
   const targetUrl = String(req.query.url || '').trim();
   const chId = String(req.query.ch || '').trim();
+  const reqSrc = req.query.src ? resolveSourceMode(String(req.query.src)) : '';
 
   res.setHeader('Access-Control-Allow-Origin', '*');
 
@@ -539,9 +540,10 @@ async function handleStreamProxy(req, res) {
   }
 
   // Ensure channel index is loaded if stream requested right after boot / serverless cold start
-  if (channelLookup.size === 0) {
+  const lookupSource = reqSrc && reqSrc !== 'all' ? reqSrc : activeSourceMode;
+  if (channelLookup.size === 0 || (reqSrc && !singlePlaylistCache.has(reqSrc))) {
     try {
-      await fetchAndParseSourceMode(activeSourceMode, false, true);
+      await fetchAndParseSourceMode(lookupSource, false, true, true);
     } catch {
       // continue even if warmup failed
     }
@@ -569,7 +571,12 @@ async function handleStreamProxy(req, res) {
   });
 
   const getChannelAuth = () => {
-    const ch = chId ? channelLookup.get(chId) : undefined;
+    let ch = chId ? channelLookup.get(chId) : undefined;
+    if (reqSrc && chId) {
+      const srcChannels = singlePlaylistCache.get(reqSrc)?.parsed?.channels;
+      const srcMatch = srcChannels?.find((c) => String(c.id) === chId);
+      if (srcMatch) ch = srcMatch;
+    }
     const ua = ch?.userAgent || DEFAULT_STREAM_UA;
     const cookie = (chId && sessionCookies.get(chId)) || ch?.cookie || '';
     const proxyBase = ch?.proxyBase || '';
