@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  envPrefix: ['VITE_', 'PLAYLIST_'],
   server: {
     host: '0.0.0.0',
     port: 5173,
@@ -19,6 +20,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           shaka: ['shaka-player'],
+          hls: ['hls.js'],
           vendor: ['react', 'react-dom', 'lucide-react'],
         },
       },

@@ -1,45 +1,60 @@
 
+import dotenv from 'dotenv';
+
+// Load project-root .env before reading process.env for PLAYLIST_SOURCES (required in ESM)
+dotenv.config({
+  path: new URL('../.env', import.meta.url),
+  quiet: true,
+});
+
+function readEnvPlaylistUrl(envKey) {
+  const raw = process.env[envKey];
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^['"]|['"]$/g, '');
+}
+
 export const PLAYLIST_SOURCES = [
   {
     id: 's1',
     label: 'S1',
     name: 'Server 1',
     subtitle: 'SNV-Prime+',
-    url: 'https://snv-tv2.dipubadatya113.workers.dev/?server=s1',
+    url: readEnvPlaylistUrl('PLAYLIST_SNV_PRIME'),
   },
   {
     id: 's2',
     label: 'S2',
     name: 'Server 2',
     subtitle: 'SNV-Ultra',
-    url: 'https://snv-tv2.dipubadatya113.workers.dev/?server=s2',
+    url: readEnvPlaylistUrl('PLAYLIST_SNV_ULTRA'),
   },
   {
     id: 's3',
     label: 'S3',
     name: 'Server 3',
     subtitle: 'Auto-Master',
-    url: 'https://snv-tv2.dipubadatya113.workers.dev/?server=merged',
+    url: readEnvPlaylistUrl('PLAYLIST_SNV_AUTO'),
   },
   {
     id: 'f1',
     label: 'FREE 1',
     name: 'Free TV',
     subtitle: 'India FTA',
-    url: 'https://iptv-org.github.io/iptv/countries/in.m3u',
+    url: readEnvPlaylistUrl('PLAYLIST_FREE_INDIA'),
   },
   {
     id: 'f2',
     label: 'FREE 2',
     name: 'Free TV+',
     subtitle: 'Hindi Live',
-    url: 'https://iptv-org.github.io/iptv/languages/hin.m3u',
+    url: readEnvPlaylistUrl('PLAYLIST_FREE_HINDI'),
   },
 ];
 
-export const DEFAULT_SOURCE_ID = 's1';
-export const DEFAULT_M3U_URLS = PLAYLIST_SOURCES.map((s) => s.url);
-export const DEFAULT_M3U_URL = DEFAULT_M3U_URLS[0];
+export const DEFAULT_SOURCE_ID =
+  PLAYLIST_SOURCES.find((s) => Boolean(s.url))?.id || 's1';
+export const DEFAULT_M3U_URLS = PLAYLIST_SOURCES.map((s) => s.url).filter(Boolean);
+export const DEFAULT_M3U_URL = DEFAULT_M3U_URLS[0] || '';
 
 // Clean Indian languages: Hindi, Odia, Telugu, English
 export const ALLOWED_LANGUAGES = new Set(['Hindi', 'Odia', 'Telugu', 'English']);
@@ -446,10 +461,10 @@ function parsePipeStreamUrl(rawInput) {
     let decodedVal = rawVal;
     try {
       decodedKey = decodeURIComponent(rawKey);
-    } catch {}
+    } catch { }
     try {
-      decodedVal = decodeURIComponent(rawVal.replace(/\+/g, '%20'));
-    } catch {}
+      decodedVal = decodeURIComponent(rawVal);
+    } catch { }
     const lower = decodedKey.toLowerCase();
     if (lower === 'user-agent' || lower === 'useragent') {
       pipeHeaders['User-Agent'] = decodedVal;
@@ -487,7 +502,7 @@ function unwrapProxyUrl(rawUrl) {
           continue;
         }
       }
-    } catch {}
+    } catch { }
     break;
   }
 
@@ -533,7 +548,7 @@ function base64UrlToHex(val) {
         return buf.toString('hex').toLowerCase();
       }
     }
-  } catch {}
+  } catch { }
   return str;
 }
 
@@ -563,7 +578,7 @@ function parseClearKeys(licenseType, licenseKeyRaw) {
       if (decoded.trim().startsWith('{')) {
         raw = decoded.trim();
       }
-    } catch {}
+    } catch { }
   }
 
   if (raw.startsWith('{')) {
@@ -584,7 +599,7 @@ function parseClearKeys(licenseType, licenseKeyRaw) {
           }
         }
       }
-    } catch {}
+    } catch { }
   } else if (raw.includes(':')) {
     for (const pair of raw.split(',')) {
       const colonIdx = pair.indexOf(':');
@@ -662,7 +677,15 @@ export function parseM3URaw(rawText, options = {}) {
       const kv = line.slice('#KODIPROP:'.length);
       const eq = kv.indexOf('=');
       if (eq > 0) {
-        cur.kodiprop[kv.slice(0, eq).trim()] = kv.slice(eq + 1).trim();
+        const propKey = kv.slice(0, eq).trim();
+        const propVal = kv.slice(eq + 1).trim();
+        cur.kodiprop[propKey] = propVal;
+        if (propKey === 'inputstream.adaptive.stream_headers') {
+          const { pipeHeaders: sh } = parsePipeStreamUrl('|' + propVal);
+          if (sh['User-Agent'] && !cur.userAgent) cur.userAgent = sh['User-Agent'];
+          if (sh['Referer'] && !cur.referrer) cur.referrer = sh['Referer'];
+          if (sh['Cookie'] && !cur.cookie) cur.cookie = sh['Cookie'];
+        }
       }
     } else if (cur && line.startsWith('#EXTVLCOPT:')) {
       const kv = line.slice('#EXTVLCOPT:'.length);
@@ -672,6 +695,8 @@ export function parseM3URaw(rawText, options = {}) {
         cur.referrer = kv.slice('http-referrer='.length).trim();
       } else if (kv.startsWith('http-referer=')) {
         cur.referrer = kv.slice('http-referer='.length).trim();
+      } else if (kv.startsWith('http-cookie=')) {
+        cur.cookie = kv.slice('http-cookie='.length).trim();
       }
     } else if (cur && line.startsWith('#EXTHTTP:')) {
       try {
@@ -687,7 +712,7 @@ export function parseM3URaw(rawText, options = {}) {
             else cur.headers[hk] = val;
           }
         }
-      } catch {}
+      } catch { }
     } else if (cur && !line.startsWith('#')) {
       const cleanGroup = stripGroupPrefix(cur.rawGroup);
       const name = cleanChannelTitle(cur.rawName);
@@ -702,14 +727,13 @@ export function parseM3URaw(rawText, options = {}) {
       const isRawTsStream = /\/stream\/channelid\//i.test(urlInfo.innerUrl);
 
       const mergedHeaders = { ...cur.headers };
+      // URL pipe parameters override #EXTHTTP / #EXTVLCOPT defaults (some feeds share stale #EXTHTTP across channels)
       for (const [pk, pv] of Object.entries(urlInfo.pipeHeaders || {})) {
         const pl = pk.toLowerCase();
-        if (pl === 'user-agent' && !cur.userAgent) cur.userAgent = pv;
-        else if ((pl === 'referer' || pl === 'referrer') && !cur.referrer) cur.referrer = pv;
-        else if (pl === 'cookie' && !cur.cookie) cur.cookie = pv;
-        else if (pl !== 'user-agent' && pl !== 'referer' && pl !== 'referrer' && pl !== 'cookie') {
-          mergedHeaders[pk] = pv;
-        }
+        if (pl === 'user-agent') cur.userAgent = pv;
+        else if (pl === 'referer' || pl === 'referrer') cur.referrer = pv;
+        else if (pl === 'cookie') cur.cookie = pv;
+        else mergedHeaders[pk] = pv;
       }
 
       const language = detectLanguage(cur.id, cur.rawName, cleanGroup, urlInfo.innerUrl);

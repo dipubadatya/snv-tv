@@ -1,13 +1,25 @@
 
 import { Channel, PlaylistResponse, PlaylistSourceId } from '../types';
 
-// Updated to use your high-speed KV Master Gateway
+declare global {
+  interface ImportMeta {
+    readonly env: Record<string, string | undefined>;
+  }
+}
+
+function readEnvPlaylistUrl(val: string | undefined): string {
+  return typeof val === 'string' ? val.trim().replace(/^['"]|['"]$/g, '') : '';
+}
+
+// Reads the same PLAYLIST_* env variables used in server/m3uParser.js
 export const FALLBACK_SOURCE_URLS: Record<PlaylistSourceId, string> = {
-  s1: 'https://snv-tv2.dipubadatya113.workers.dev/?server=s1',
-  s2: 'https://snv-tv2.dipubadatya113.workers.dev/?server=s2',
-  s3: 'https://snv-tv2.dipubadatya113.workers.dev/?server=merged',
-  f1: 'https://iptv-org.github.io/iptv/countries/in.m3u',
-  f2: 'https://iptv-org.github.io/iptv/languages/hin.m3u',
+  s1: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_PRIME),
+  s2: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_ULTRA),
+  s3: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_AUTO),
+  f1: readEnvPlaylistUrl(import.meta.env.PLAYLIST_FREE_INDIA),
+  f2: readEnvPlaylistUrl(import.meta.env.PLAYLIST_FREE_HINDI),
+  freetv: readEnvPlaylistUrl(import.meta.env.PLAYLIST_FREE_INDIA),
+  all: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_PRIME),
 };
 
 // Reliable CORS Fallback Proxies
@@ -75,7 +87,7 @@ function base64UrlToHex(val: string): string {
       }
       return hex;
     }
-  } catch {}
+  } catch { }
   return str;
 }
 
@@ -98,7 +110,7 @@ function parseClearKeysClient(
       while (b64.length % 4 !== 0) b64 += '=';
       const decoded = atob(b64);
       if (decoded.trim().startsWith('{')) raw = decoded.trim();
-    } catch {}
+    } catch { }
   }
 
   if (raw.startsWith('{')) {
@@ -117,7 +129,7 @@ function parseClearKeysClient(
           }
         }
       }
-    } catch {}
+    } catch { }
   } else if (raw.includes(':')) {
     for (const pair of raw.split(',')) {
       const idx = pair.indexOf(':');
@@ -157,6 +169,9 @@ export async function fetchAndParseClientFallback(
   sourceId: PlaylistSourceId
 ): Promise<PlaylistResponse> {
   const url = FALLBACK_SOURCE_URLS[sourceId] || FALLBACK_SOURCE_URLS.s1;
+  if (!url) {
+    throw new Error(`Playlist URL for ${sourceId} is missing in .env`);
+  }
   const raw = await fetchPlaylistWithCorsFallback(url);
   const text = normalizeClientRawText(raw);
   if (!text) throw new Error('Invalid playlist response');
@@ -212,6 +227,7 @@ export async function fetchAndParseClientFallback(
       if (kv.startsWith('http-user-agent=')) cur.userAgent = kv.slice('http-user-agent='.length).trim();
       else if (kv.startsWith('http-referrer=')) cur.referrer = kv.slice('http-referrer='.length).trim();
       else if (kv.startsWith('http-referer=')) cur.referrer = kv.slice('http-referer='.length).trim();
+      else if (kv.startsWith('http-cookie=')) cur.cookie = kv.slice('http-cookie='.length).trim();
     } else if (cur && line.startsWith('#EXTHTTP:')) {
       try {
         const obj = JSON.parse(line.slice('#EXTHTTP:'.length)) as Record<string, string>;
@@ -222,7 +238,7 @@ export async function fetchAndParseClientFallback(
           else if (l === 'referer' || l === 'referrer') cur.referrer = v;
           else cur.headers[k] = v;
         }
-      } catch {}
+      } catch { }
     } else if (cur && !line.startsWith('#')) {
       const pipeIdx = line.indexOf('|');
       const cleanUrl = pipeIdx >= 0 ? line.slice(0, pipeIdx).trim() : line;
@@ -232,10 +248,15 @@ export async function fetchAndParseClientFallback(
           const eq = p.indexOf('=');
           if (eq <= 0) continue;
           const pk = p.slice(0, eq).trim().toLowerCase();
-          const pv = p.slice(eq + 1).trim();
-          if (pk === 'user-agent' && !cur.userAgent) cur.userAgent = pv;
-          else if ((pk === 'referer' || pk === 'referrer') && !cur.referrer) cur.referrer = pv;
-          else if (pk === 'cookie' && !cur.cookie) cur.cookie = pv;
+          const rawPv = p.slice(eq + 1).trim();
+          let pv = rawPv;
+          try {
+            pv = decodeURIComponent(rawPv);
+          } catch { }
+          if (pk === 'user-agent' || pk === 'useragent') cur.userAgent = pv;
+          else if (pk === 'referer' || pk === 'referrer') cur.referrer = pv;
+          else if (pk === 'cookie') cur.cookie = pv;
+          else if (pk === 'origin') cur.headers['Origin'] = pv;
         }
       }
 

@@ -33,6 +33,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { formatTimeIST, formatRemaining, getProgressPercent } from './utils/time';
+import { fetchAndParseClientFallback } from './utils/playlistFetcher';
 
 const LS_FAVS = 'jiostb_favorites_v1';
 const LS_RECENT = 'jiostb_recent_v1';
@@ -41,9 +42,11 @@ const LS_LAST_CH = 'jiostb_last_ch_v1';
 const LS_SOURCE_ID = 'jiostb_source_id_v3';
 
 const DEFAULT_SOURCES_FALLBACK: PlaylistSourceInfo[] = [
-  { id: 's1', label: 'S1', name: 'Server 1', subtitle: 'JioTV+ HD', ok: true, count: 0 },
-  { id: 's2', label: 'S2', name: 'Server 2', subtitle: 'Live Portal', ok: true, count: 0 },
-  { id: 'freetv', label: 'Free TV', name: 'Free TV', subtitle: 'Free IPTV', ok: true, count: 0 },
+  { id: 's1', label: 'S1', name: 'Server 1', subtitle: 'SNV-Prime+', ok: true, count: 0 },
+  { id: 's2', label: 'S2', name: 'Server 2', subtitle: 'SNV-Ultra', ok: true, count: 0 },
+  { id: 's3', label: 'S3', name: 'Server 3', subtitle: 'Auto-Master', ok: true, count: 0 },
+  { id: 'f1', label: 'FREE 1', name: 'Free TV', subtitle: 'India FTA', ok: true, count: 0 },
+  { id: 'f2', label: 'FREE 2', name: 'Free TV+', subtitle: 'Hindi Live', ok: true, count: 0 },
 ];
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -60,7 +63,15 @@ function loadInitialSourceId(): PlaylistSourceId {
     localStorage.removeItem('jiostb_m3u_url_v1');
     localStorage.removeItem('jiostb_m3u_urls_v2');
     const saved = localStorage.getItem(LS_SOURCE_ID);
-    if (saved === 's1' || saved === 's2' || saved === 's3' || saved === 'freetv' || saved === 'all') {
+    if (saved === 'freetv') return 'f1';
+    if (
+      saved === 's1' ||
+      saved === 's2' ||
+      saved === 's3' ||
+      saved === 'f1' ||
+      saved === 'f2' ||
+      saved === 'all'
+    ) {
       return saved;
     }
   } catch {
@@ -178,11 +189,17 @@ export default function App() {
         if (Array.isArray(body?.sources)) {
           setAvailableSources(body.sources);
         }
+        let data: PlaylistResponse;
         if (!res.ok) {
-          throw new Error(body.error || `HTTP ${res.status}`);
+          try {
+            data = await fetchAndParseClientFallback(targetSource);
+            if (!data.channels.length) throw new Error(body.error || `HTTP ${res.status}`);
+          } catch {
+            throw new Error(body.error || `HTTP ${res.status}`);
+          }
+        } else {
+          data = body as PlaylistResponse;
         }
-
-        const data = body as PlaylistResponse;
         const resolvedId = (data.activeSourceId || targetSource) as PlaylistSourceId;
         setActiveSourceId(resolvedId);
         setPlaylist(data);

@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
@@ -347,6 +348,9 @@ async function fetchSingleSourceRaw(source, force = false) {
   }
 
   const runFetch = (async () => {
+    if (!source?.url) {
+      throw new Error(`Playlist URL for ${source?.name || source?.id || 'source'} is missing in .env`);
+    }
     console.log(`[M3U] Fetching source "${source.id}" (${source.name})...`);
     try {
       const { text } = await fetchTextWithCorsFallback(source.url, 20000);
@@ -399,7 +403,7 @@ async function fetchSingleSourceRaw(source, force = false) {
   return runFetch;
 }
 
-async function fetchAndParseSourceMode(requestedMode = DEFAULT_SOURCE_ID, force = false, autoFallback = false) {
+async function fetchAndParseSourceMode(requestedMode = DEFAULT_SOURCE_ID, force = false, autoFallback = false, activateIndex = true) {
   const mode = resolveSourceMode(requestedMode);
   const cached = mergedPlaylistCache.get(mode);
   const ageMs = cached ? Date.now() - cached.fetchedAt : Infinity;
@@ -408,10 +412,10 @@ async function fetchAndParseSourceMode(requestedMode = DEFAULT_SOURCE_ID, force 
 
   if (!force && !isTokenExpiring && cached && ageMs < PLAYLIST_TTL_MS) {
     const data = { ...cached.data, sources: buildPublicSourcesSummary() };
-    indexChannels(data, mode);
+    if (activateIndex) indexChannels(data, mode);
     // Background revalidate if >2m old so website open is instant AND stays fresh
     if (ageMs >= PLAYLIST_STALE_REVALIDATE_MS) {
-      fetchAndParseSourceMode(mode, true, false).catch(() => { });
+      fetchAndParseSourceMode(mode, true, false, false).catch(() => { });
     }
     return data;
   }
@@ -468,8 +472,10 @@ async function fetchAndParseSourceMode(requestedMode = DEFAULT_SOURCE_ID, force 
   };
 
   mergedPlaylistCache.set(mode, { fetchedAt: Date.now(), data: payload });
-  sessionCookies.clear();
-  indexChannels(payload, mode);
+  if (activateIndex) {
+    sessionCookies.clear();
+    indexChannels(payload, mode);
+  }
   console.log(
     `[M3U] Active source "${mode}": ${payload.total} channels (${succeededParsed.length}/${targetSources.length} feeds)`
   );
@@ -879,7 +885,7 @@ app.get('/api/epg/featured', async (req, res) => {
   try {
     await epgService.ensureLoaded();
     const requestedSource = req.query.source ? String(req.query.source) : activeSourceMode;
-    const playlist = await fetchAndParseSourceMode(requestedSource, false, true);
+    const playlist = await fetchAndParseSourceMode(requestedSource, false, true, requestedSource === activeSourceMode);
     const featured = epgService.getFeatured(playlist.channels, Date.now());
     res.json({
       generatedAt: Date.now(),
