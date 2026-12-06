@@ -526,10 +526,12 @@ export default function App() {
     { type: 'all', value: 'all', label: 'All' },
     { type: 'language', value: 'Hindi', label: 'Hindi' },
     { type: 'language', value: 'Odia', label: 'Odia' },
+    { type: 'language', value: 'Telugu', label: 'Telugu' },
     { type: 'genre', value: 'Kids', label: 'Kids' },
     { type: 'genre', value: 'Entertainment', label: 'Entertainment' },
     { type: 'genre', value: 'Movies', label: 'Movies' },
     { type: 'genre', value: 'Music', label: 'Music' },
+    { type: 'genre', value: 'Infotainment', label: 'Infotainment' },
     { type: 'genre', value: 'Devotional', label: 'Devotional' },
     { type: 'genre', value: 'Sports', label: 'Sports' },
     { type: 'genre', value: 'News', label: 'News' },
@@ -622,11 +624,10 @@ export default function App() {
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-white/[0.15] bg-[#222120]/70 hover:bg-white/[0.14] text-xs font-medium text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      s.ok
-                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
-                        : 'bg-amber-400'
-                    }`}
+                    className={`w-1.5 h-1.5 rounded-full ${s.ok
+                      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+                      : 'bg-amber-400'
+                      }`}
                   />
                   Switch to {s.label}
                 </button>
@@ -664,11 +665,10 @@ export default function App() {
                   key={`${pill.type}_${pill.value}`}
                   type="button"
                   onClick={() => handleSelectCategory(pill)}
-                  className={`shrink-0 px-4 py-1.5 rounded-full text-[12px] tracking-[-0.01em] transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    active
-                      ? 'bg-white text-[#141312] font-semibold shadow-[0_3px_14px_rgba(255,255,255,0.25)]'
-                      : 'border border-white/[0.1] bg-[#222120]/55 hover:bg-white/[0.12] hover:border-white/[0.18] text-white/70 hover:text-white font-medium backdrop-blur-xl'
-                  }`}
+                  className={`shrink-0 px-4 py-1.5 rounded-full text-[12px] tracking-[-0.01em] transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${active
+                    ? 'bg-white text-[#141312] font-semibold shadow-[0_3px_14px_rgba(255,255,255,0.25)]'
+                    : 'border border-white/[0.1] bg-[#222120]/55 hover:bg-white/[0.12] hover:border-white/[0.18] text-white/70 hover:text-white font-medium backdrop-blur-xl'
+                    }`}
                 >
                   {pill.label}
                 </button>
@@ -776,11 +776,10 @@ export default function App() {
                       key={`mob_${pill.type}_${pill.value}`}
                       type="button"
                       onClick={() => handleSelectCategory(pill)}
-                      className={`shrink-0 h-8 px-3.5 rounded-full text-[11.5px] tracking-[-0.01em] transition-all duration-150 active:scale-95 ${
-                        active
-                          ? 'bg-white text-[#141312] font-semibold shadow-[0_2px_10px_rgba(255,255,255,0.2)]'
-                          : 'border border-white/[0.1] bg-[#222120]/65 text-white/75 hover:text-white font-medium'
-                      }`}
+                      className={`shrink-0 h-8 px-3.5 rounded-full text-[11.5px] tracking-[-0.01em] transition-all duration-150 active:scale-95 ${active
+                        ? 'bg-white text-[#141312] font-semibold shadow-[0_2px_10px_rgba(255,255,255,0.2)]'
+                        : 'border border-white/[0.1] bg-[#222120]/65 text-white/75 hover:text-white font-medium'
+                        }`}
                     >
                       {pill.label}
                     </button>
@@ -794,33 +793,30 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMobilePanel('channels')}
-                    className={`h-8 rounded-full transition-all duration-150 ${
-                      mobilePanel === 'channels'
-                        ? 'bg-white text-[#141312] font-semibold shadow-sm'
-                        : 'text-white/65 hover:text-white font-medium'
-                    }`}
+                    className={`h-8 rounded-full transition-all duration-150 ${mobilePanel === 'channels'
+                      ? 'bg-white text-[#141312] font-semibold shadow-sm'
+                      : 'text-white/65 hover:text-white font-medium'
+                      }`}
                   >
                     Channels ({categoryChannels.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobilePanel('schedule')}
-                    className={`h-8 rounded-full transition-all duration-150 ${
-                      mobilePanel === 'schedule'
-                        ? 'bg-white text-[#141312] font-semibold shadow-sm'
-                        : 'text-white/65 hover:text-white font-medium'
-                    }`}
+                    className={`h-8 rounded-full transition-all duration-150 ${mobilePanel === 'schedule'
+                      ? 'bg-white text-[#141312] font-semibold shadow-sm'
+                      : 'text-white/65 hover:text-white font-medium'
+                      }`}
                   >
                     Schedule
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobilePanel('dock')}
-                    className={`h-8 rounded-full transition-all duration-150 ${
-                      mobilePanel === 'dock'
-                        ? 'bg-white text-[#141312] font-semibold shadow-sm'
-                        : 'text-white/65 hover:text-white font-medium'
-                    }`}
+                    className={`h-8 rounded-full transition-all duration-150 ${mobilePanel === 'dock'
+                      ? 'bg-white text-[#141312] font-semibold shadow-sm'
+                      : 'text-white/65 hover:text-white font-medium'
+                      }`}
                   >
                     Quick Zap
                   </button>
@@ -878,11 +874,10 @@ export default function App() {
                           key={`mob_dock_${ch.id}`}
                           type="button"
                           onClick={() => selectChannel(ch)}
-                          className={`rounded-2xl p-3.5 text-left border transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                            isActive
-                              ? 'border-white/75 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_24px_-6px_rgba(0,0,0,0.5)]'
-                              : 'border-white/[0.1] bg-[#222120]/60 hover:bg-white/[0.1] hover:border-white/[0.18]'
-                          }`}
+                          className={`rounded-2xl p-3.5 text-left border transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${isActive
+                            ? 'border-white/75 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_24px_-6px_rgba(0,0,0,0.5)]'
+                            : 'border-white/[0.1] bg-[#222120]/60 hover:bg-white/[0.1] hover:border-white/[0.18]'
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2 mb-2.5">
                             <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
@@ -906,9 +901,8 @@ export default function App() {
                             )}
                           </div>
                           <p
-                            className={`text-[11px] truncate mt-0.5 ${
-                              nowProg ? 'text-white/70' : 'text-white/45'
-                            }`}
+                            className={`text-[11px] truncate mt-0.5 ${nowProg ? 'text-white/70' : 'text-white/45'
+                              }`}
                           >
                             {nowProg ? nowProg.title : `${ch.language} · ${ch.genre}`}
                           </p>
@@ -953,11 +947,10 @@ export default function App() {
                             key={`dock_${ch.id}`}
                             type="button"
                             onClick={() => selectChannel(ch)}
-                            className={`group shrink-0 w-[166px] rounded-2xl p-3 text-left border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/65 ${
-                              isActive
-                                ? 'border-white/80 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_10px_24px_-6px_rgba(0,0,0,0.5)] scale-[1.02]'
-                                : 'border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.1] hover:border-white/[0.18] hover:scale-[1.02]'
-                            }`}
+                            className={`group shrink-0 w-[166px] rounded-2xl p-3 text-left border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/65 ${isActive
+                              ? 'border-white/80 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_10px_24px_-6px_rgba(0,0,0,0.5)] scale-[1.02]'
+                              : 'border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.1] hover:border-white/[0.18] hover:scale-[1.02]'
+                              }`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-2.5">
                               <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
@@ -981,9 +974,8 @@ export default function App() {
                               )}
                             </div>
                             <p
-                              className={`text-[11px] truncate mt-0.5 ${
-                                nowProg ? 'text-white/70' : 'text-white/45'
-                              }`}
+                              className={`text-[11px] truncate mt-0.5 ${nowProg ? 'text-white/70' : 'text-white/45'
+                                }`}
                             >
                               {nowProg ? nowProg.title : `${ch.language} · ${ch.genre}`}
                             </p>
@@ -1054,11 +1046,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setViewMode('live')}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${
-            viewMode === 'live'
-              ? 'text-white font-semibold'
-              : 'text-white/50 hover:text-white/85 font-medium'
-          }`}
+          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${viewMode === 'live'
+            ? 'text-white font-semibold'
+            : 'text-white/50 hover:text-white/85 font-medium'
+            }`}
         >
           <Tv className={`w-[17px] h-[17px] ${viewMode === 'live' ? 'text-white' : ''}`} />
           <span>Live TV</span>
@@ -1066,11 +1057,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setViewMode('guide')}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${
-            viewMode === 'guide'
-              ? 'text-white font-semibold'
-              : 'text-white/50 hover:text-white/85 font-medium'
-          }`}
+          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${viewMode === 'guide'
+            ? 'text-white font-semibold'
+            : 'text-white/50 hover:text-white/85 font-medium'
+            }`}
         >
           <CalendarClock className={`w-[17px] h-[17px] ${viewMode === 'guide' ? 'text-white' : ''}`} />
           <span>Guide</span>
@@ -1078,11 +1068,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setViewMode('discover')}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${
-            viewMode === 'discover'
-              ? 'text-white font-semibold'
-              : 'text-white/50 hover:text-white/85 font-medium'
-          }`}
+          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${viewMode === 'discover'
+            ? 'text-white font-semibold'
+            : 'text-white/50 hover:text-white/85 font-medium'
+            }`}
         >
           <Film className={`w-[17px] h-[17px] ${viewMode === 'discover' ? 'text-white' : ''}`} />
           <span>Shows</span>
@@ -1090,11 +1079,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setCategoryDrawerOpen(true)}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${
-            categoryDrawerOpen
-              ? 'text-white font-semibold'
-              : 'text-white/50 hover:text-white/85 font-medium'
-          }`}
+          className={`flex flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] transition-all duration-150 ${categoryDrawerOpen
+            ? 'text-white font-semibold'
+            : 'text-white/50 hover:text-white/85 font-medium'
+            }`}
         >
           <Layers className={`w-[17px] h-[17px] ${categoryDrawerOpen ? 'text-white' : ''}`} />
           <span>Browse</span>

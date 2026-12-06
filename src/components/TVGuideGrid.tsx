@@ -32,6 +32,7 @@ interface TVGuideGridProps {
 const GUIDE_TABS = [
   { id: 'Hindi', type: 'language', label: 'Hindi' },
   { id: 'Odia', type: 'language', label: 'Odia' },
+  { id: 'Telugu', type: 'language', label: 'Telugu' },
   { id: 'Kids', type: 'genre', label: 'Kids' },
   { id: 'Devotional', type: 'genre', label: 'Devotional' },
   { id: 'Movies', type: 'genre', label: 'Movies' },

@@ -132,7 +132,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
       },
     ];
 
-    const languages: SidebarItem[] = ['Hindi', 'Odia', 'English']
+    const languages: SidebarItem[] = ['Hindi', 'Odia', 'Telugu', 'English']
       .filter((lang) => (byLanguage[lang] || 0) > 0)
       .map((lang) => ({
         selection: { type: 'language' as const, value: lang, label: lang },
