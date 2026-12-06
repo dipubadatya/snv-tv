@@ -1,17 +1,8 @@
 
-
-import React, { useEffect, useState, useMemo } from 'react';
-import {
-  Clock,
-  Film,
-  Tv,
-  Bell,
-  BellRing,
-  CalendarDays,
-  ChevronRight,
-  Info,
-} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, Check, ChevronRight, Film, Tv } from 'lucide-react';
 import { Channel, EpgProgramme, Reminder } from '../types';
+import { ChannelLogo } from './ChannelLogo';
 import { fetchChannelScheduleSmart } from '../utils/epgClient';
 import {
   formatTimeIST,
@@ -29,53 +20,105 @@ interface NowNextScheduleProps {
   onOpenFullGuide: () => void;
 }
 
-const ShowPoster: React.FC<{ src: string; title: string; isMovie: boolean; size?: 'md' | 'sm' }> = ({
-  src,
-  title,
-  isMovie,
-  size = 'md',
-}) => {
-  const [failed, setFailed] = useState(false);
+const SURFACE = '#1D2025';
+const SUNK = '#191C20';
+const OK = '#7FC8A0';
+
+const FOCUS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80';
+
+const isFilm = (p: EpgProgramme) => p.isMovie || /movie|film|cinema/i.test(p.category || '');
+const kindLabel = (p: EpgProgramme) => (isFilm(p) ? 'Film' : p.category || 'Show');
+
+const Motion: React.FC = () => (
+  <style>{`
+@keyframes nnFade { from { opacity:0 } to { opacity:1 } }
+.nn-fade { animation: nnFade .2s ease-out both }
+@media (prefers-reduced-motion:reduce) { .nn-fade { animation:none !important } }
+`}</style>
+);
+
+/* ------------------------------------------------------------------ */
+/* Artwork                                                             */
+/* ------------------------------------------------------------------ */
+
+const Artwork: React.FC<{
+  src?: string;
+  film: boolean;
+  className: string;
+  iconClass?: string;
+}> = ({ src, film, className, iconClass = 'h-4 w-4' }) => {
+  const [st, setSt] = useState<'idle' | 'ok' | 'fail'>(src ? 'idle' : 'fail');
 
   useEffect(() => {
-    setFailed(false);
+    setSt(src ? 'idle' : 'fail');
   }, [src]);
 
-  const dims =
-    size === 'md'
-      ? 'w-24 sm:w-28 h-[72px] sm:h-20 rounded-xl'
-      : 'w-16 h-12 rounded-lg';
-
-  if (!src || failed) {
-    return (
-      <div
-        className={`${dims} shrink-0 bg-gradient-to-br from-white/[0.08] to-white/[0.02] border border-white/[0.08] flex items-center justify-center text-white/40`}
-      >
-        {isMovie ? (
-          <Film className="w-4 h-4 text-amber-300/80" />
-        ) : (
-          <Tv className="w-4 h-4 text-white/50" />
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className={`${dims} shrink-0 overflow-hidden bg-black/50 relative`}>
-      <img
-        src={src}
-        alt={title}
-        loading="lazy"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-cover"
-      />
+    <div
+      className={`relative shrink-0 overflow-hidden ${className}`}
+      style={{ background: '#20232A' }}
+    >
+      {src && st !== 'fail' && (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={() => setSt('ok')}
+          onError={() => setSt('fail')}
+          className={`h-full w-full object-cover motion-safe:transition-opacity motion-safe:duration-300 ${st === 'ok' ? 'opacity-100' : 'opacity-0'
+            }`}
+        />
+      )}
+      {(st === 'fail' || !src) && (
+        <div className="absolute inset-0 flex items-center justify-center text-white/20">
+          {film ? <Film className={iconClass} /> : <Tv className={iconClass} />}
+        </div>
+      )}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/15 rounded-[inherit]"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/[0.06]"
       />
     </div>
   );
 };
+
+/* ------------------------------------------------------------------ */
+/* Remind button                                                       */
+/* ------------------------------------------------------------------ */
+
+const RemindButton: React.FC<{
+  reminded: boolean;
+  title: string;
+  onClick: () => void;
+  wide?: boolean;
+}> = ({ reminded, title, onClick, wide }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-pressed={reminded}
+    aria-label={reminded ? `Cancel reminder for ${title}` : `Remind me when ${title} starts`}
+    title={reminded ? 'Cancel reminder' : 'Remind me'}
+    className={`flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg text-[14px] font-semibold transition-colors duration-150 ${FOCUS} ${wide ? 'w-full' : 'w-10 sm:w-auto sm:px-3.5'
+      } ${reminded
+        ? 'bg-white text-[#1D2025]'
+        : 'border border-white/15 text-white/85 hover:bg-white/[0.07] hover:text-white'
+      }`}
+  >
+    {reminded
+      ? <Check className="h-4 w-4" strokeWidth={2.5} />
+      : <Bell className="h-4 w-4" />}
+    <span className={wide ? '' : 'hidden sm:inline'}>
+      {reminded ? 'Reminder set' : 'Remind me'}
+    </span>
+  </button>
+);
+
+/* ------------------------------------------------------------------ */
+/* Component                                                           */
+/* ------------------------------------------------------------------ */
 
 export const NowNextSchedule: React.FC<NowNextScheduleProps> = ({
   channel,
@@ -85,412 +128,418 @@ export const NowNextSchedule: React.FC<NowNextScheduleProps> = ({
   onOpenFullGuide,
 }) => {
   const [dayOffset, setDayOffset] = useState<0 | 1>(0);
-  const [filter, setFilter] = useState<'upcoming' | 'all' | 'movies'>('upcoming');
+  const [filmsOnly, setFilmsOnly] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [schedule, setSchedule] = useState<EpgProgramme[]>([]);
   const [loading, setLoading] = useState(false);
-  const [source, setSource] = useState<'xmltv' | 'jiotv-live' | 'none'>('none');
 
+  const listRef = useRef<HTMLUListElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);   // inner scroll, desktop only
+
+  /* Fetch schedule */
   useEffect(() => {
-    if (!channel) {
-      setSchedule([]);
-      return;
-    }
+    if (!channel) { setSchedule([]); return undefined; }
     let cancelled = false;
     setLoading(true);
     fetchChannelScheduleSmart(channel.id, dayOffset, channel.name)
-      .then((res) => {
-        if (cancelled) return;
-        setSchedule(res.items);
-        setSource(res.source);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .then((res) => { if (!cancelled) setSchedule(res.items); })
+      .catch(() => { if (!cancelled) setSchedule([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel?.id, dayOffset]);
 
+  /* Reset on channel change */
   useEffect(() => {
     setDayOffset(0);
-    setFilter('upcoming');
+    setFilmsOnly(false);
+    setShowEarlier(false);
   }, [channel?.id]);
 
-  const { nowProg, nextProg, followingList } = useMemo(() => {
+  const { nowProg, nextProg, list, earlierCount } = useMemo(() => {
     let nowP: EpgProgramme | null = null;
     let nextP: EpgProgramme | null = null;
 
     if (dayOffset === 0) {
-      for (let i = 0; i < schedule.length; i++) {
+      for (let i = 0; i < schedule.length; i += 1) {
         const p = schedule[i];
-        if (p.start <= nowMs && p.stop > nowMs) {
-          nowP = p;
-          nextP = schedule[i + 1] || null;
-          break;
-        }
-        if (p.start > nowMs) {
-          nextP = p;
-          break;
-        }
+        if (p.start <= nowMs && p.stop > nowMs) { nowP = p; nextP = schedule[i + 1] || null; break; }
+        if (p.start > nowMs) { nextP = p; break; }
       }
     }
 
-    let list = schedule;
-    if (filter === 'upcoming' && dayOffset === 0) {
-      list = schedule.filter((p) => p.stop > nowMs);
-    } else if (filter === 'movies') {
-      list = schedule.filter((p) => p.isMovie || /movie|film|cinema/i.test(p.category));
-    }
+    const base = filmsOnly ? schedule.filter(isFilm) : schedule;
+    const past = dayOffset === 0 ? base.filter((p) => p.stop <= nowMs) : [];
+    const shown =
+      dayOffset === 0 && !showEarlier ? base.filter((p) => p.stop > nowMs) : base;
 
-    return { nowProg: nowP, nextProg: nextP, followingList: list };
-  }, [schedule, nowMs, filter, dayOffset]);
+    return { nowProg: nowP, nextProg: nextP, list: shown, earlierCount: past.length };
+  }, [schedule, nowMs, filmsOnly, showEarlier, dayOffset]);
 
   const reminderIds = useMemo(() => new Set(reminders.map((r) => r.id)), [reminders]);
+
+  /* Scroll live row into view ONLY inside the desktop scroll container.
+     Never call scrollIntoView on the page — that is what caused the stuck scroll. */
+  useEffect(() => {
+    if (!showEarlier) return;
+    const container = scrollRef.current;
+    // If the container doesn't actually scroll (mobile / not constrained), do nothing
+    if (!container || container.scrollHeight <= container.clientHeight) return;
+    const el = listRef.current?.querySelector<HTMLElement>('[data-live="true"]');
+    if (!el) return;
+    container.scrollTo({
+      top: Math.max(0, el.offsetTop - container.clientHeight / 3),
+      behavior: 'smooth',
+    });
+  }, [showEarlier]);
+
+  /* Remote: Up / Down between buttons */
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const btns = Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>('button') ?? [],
+    );
+    const i = btns.indexOf(document.activeElement as HTMLElement);
+    if (i === -1) return;
+    const next = e.key === 'ArrowDown' ? i + 1 : i - 1;
+    if (next < 0 || next >= btns.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    btns[next].focus();
+    // safe: only scrolls the nearest scroll ancestor, which on mobile IS the page
+    btns[next].scrollIntoView({ block: 'nearest' });
+  };
 
   if (!channel) return null;
 
   const progress = nowProg ? getProgressPercent(nowProg.start, nowProg.stop, nowMs) : 0;
+  const showPair = dayOffset === 0 && (nowProg || nextProg);
+  const both = Boolean(nowProg && nextProg);
 
-  // Shared visionOS glass surface token
-  const glassCard =
-    'rounded-2xl bg-white/[0.045] border border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_32px_-8px_rgba(0,0,0,0.55)] backdrop-blur-2xl';
+  const segBtn = (active: boolean) =>
+    `h-9 rounded-full px-4 text-[14px] transition-colors duration-200 ${FOCUS} ${active
+      ? 'bg-white font-semibold text-[#1D2025]'
+      : 'font-medium text-white/60 hover:text-white'
+    }`;
+
+  const emptyText =
+    dayOffset === 1
+      ? "Tomorrow's shows are not listed yet. Check again later tonight."
+      : filmsOnly
+        ? 'No films scheduled on this channel today.'
+        : 'This channel has not shared its show timings.';
 
   return (
-    <section className="space-y-4">
-      {/* NOW ON AIR + UP NEXT PAIR */}
-      {dayOffset === 0 && (nowProg || nextProg) && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* NOW ON AIR */}
-          <div className={`${glassCard} p-4 sm:p-5 flex flex-col justify-between`}>
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-3.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-emerald-400 shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-                    On Air Now
-                  </span>
-                  {nowProg && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium truncate border ${
-                        nowProg.isMovie
-                          ? 'bg-amber-400/15 border-amber-300/20 text-amber-200'
-                          : 'bg-white/[0.06] border-white/[0.08] text-white/70'
-                      }`}
-                    >
-                      {nowProg.isMovie ? 'Movie' : nowProg.category}
-                    </span>
-                  )}
-                </div>
-                {nowProg && (
-                  <span className="text-[11px] font-medium tabular-nums text-white/60 shrink-0">
-                    {formatRemaining(nowProg.stop, nowMs)}
-                  </span>
-                )}
-              </div>
+    <section className="space-y-3">
+      <Motion />
 
-              {nowProg ? (
-                <div className="flex gap-3.5 sm:gap-4">
-                  <ShowPoster src={nowProg.icon} title={nowProg.title} isMovie={nowProg.isMovie} />
-                  <div className="min-w-0 flex-1">
-                    <h3
-                      className="text-[14.5px] sm:text-[15.5px] font-semibold tracking-[-0.015em] text-white/95 leading-snug line-clamp-1"
-                      title={nowProg.title}
-                    >
-                      {nowProg.title}
-                    </h3>
-                    <p className="text-[11.5px] text-white/50 tabular-nums mt-1 flex items-center gap-1.5 flex-wrap">
-                      <Clock className="w-3.5 h-3.5 text-white/40 shrink-0" />
-                      <span>
-                        {formatTimeIST(nowProg.start)} – {formatTimeIST(nowProg.stop)}
-                      </span>
-                      <span className="text-white/25">·</span>
-                      <span>{formatDuration(nowProg.stop - nowProg.start)}</span>
-                    </p>
-                    {nowProg.desc && (
-                      <p className="text-[12px] text-white/45 mt-1.5 line-clamp-2 leading-relaxed">
-                        {nowProg.desc}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-white/50 py-3">Live broadcast in progress.</p>
-              )}
-            </div>
+      {/* ---- ON NOW + NEXT ---------------------------------------- */}
+      {showPair && (
+        <div className={`grid grid-cols-1 gap-3 ${both ? 'md:grid-cols-2' : ''}`}>
 
-            {nowProg && (
-              <div className="mt-4 pt-0.5">
-                <div className="w-full h-[3px] rounded-full bg-white/[0.1] overflow-hidden">
+          {/* ON NOW */}
+          {nowProg && (
+            <article
+              className="flex flex-col overflow-hidden rounded-2xl border border-white/[0.08]"
+              style={{ background: SUNK }}
+            >
+              {/* Artwork hero */}
+              <div className="relative">
+                <Artwork
+                  src={nowProg.icon}
+                  film={isFilm(nowProg)}
+                  className="aspect-[16/7] w-full"
+                  iconClass="h-7 w-7"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/55 to-transparent"
+                />
+                {/* Status pills */}
+                <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 px-2 py-1 text-[12px] font-medium text-white backdrop-blur-sm">
+                  <span className="h-[6px] w-[6px] rounded-full" style={{ background: OK }} />
+                  On now
+                </span>
+                <span className="absolute right-3 top-3 rounded-md bg-black/70 px-2 py-1 text-[12px] tabular-nums font-medium text-white backdrop-blur-sm">
+                  {formatRemaining(nowProg.stop, nowMs)} left
+                </span>
+                {/* Progress */}
+                <div
+                  className="absolute inset-x-0 bottom-0 h-[3px] bg-white/15"
+                  role="progressbar"
+                  aria-label="Progress through this show"
+                  aria-valuenow={Math.round(progress)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
                   <div
-                    className="h-full rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)] transition-all duration-500"
+                    className="h-full bg-white transition-[width] duration-1000 ease-linear"
                     style={{ width: `${progress}%` }}
                   />
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* UP NEXT */}
-          <div className={`${glassCard} p-4 sm:p-5 flex flex-col justify-between`}>
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-3.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-white/55 shrink-0">
-                    Up Next
-                  </span>
-                  {nextProg && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium truncate border ${
-                        nextProg.isMovie
-                          ? 'bg-amber-400/15 border-amber-300/20 text-amber-200'
-                          : 'bg-white/[0.06] border-white/[0.08] text-white/70'
-                      }`}
-                    >
-                      {nextProg.isMovie ? 'Movie' : nextProg.category}
-                    </span>
-                  )}
-                </div>
-                {nextProg && (
-                  <span className="text-[11px] font-medium tabular-nums text-white/60 shrink-0">
-                    {formatStartsIn(nextProg.start, nowMs)}
-                  </span>
+              <div className="p-4">
+                <h3
+                  className="line-clamp-1 text-[18px] font-semibold tracking-[-0.015em] text-white sm:text-[19px]"
+                  title={nowProg.title}
+                >
+                  {nowProg.title}
+                </h3>
+                <p className="mt-1 truncate text-[13px] tabular-nums text-white/50">
+                  {formatTimeIST(nowProg.start)} to {formatTimeIST(nowProg.stop)}
+                  {' · '}{kindLabel(nowProg)}
+                </p>
+                {nowProg.desc && (
+                  <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-white/40">
+                    {nowProg.desc}
+                  </p>
                 )}
               </div>
+            </article>
+          )}
 
-              {nextProg ? (
-                <div className="flex gap-3.5 sm:gap-4">
-                  <ShowPoster src={nextProg.icon} title={nextProg.title} isMovie={nextProg.isMovie} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <h3
-                        className="text-[14.5px] sm:text-[15.5px] font-semibold tracking-[-0.015em] text-white/95 leading-snug line-clamp-1"
-                        title={nextProg.title}
-                      >
-                        {nextProg.title}
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => onToggleReminder(channel, nextProg)}
-                        className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] tracking-[-0.01em] transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                          reminderIds.has(nextProg.id)
-                            ? 'bg-white text-[#090C12] font-semibold shadow-[0_2px_10px_rgba(255,255,255,0.22)]'
-                            : 'bg-white/[0.08] border border-white/[0.12] hover:bg-white/[0.15] text-white/85 hover:text-white font-medium'
-                        }`}
-                      >
-                        {reminderIds.has(nextProg.id) ? (
-                          <>
-                            <BellRing className="w-3 h-3" />
-                            <span>Set</span>
-                          </>
-                        ) : (
-                          <>
-                            <Bell className="w-3 h-3" />
-                            <span>Remind</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <p className="text-[11.5px] text-white/50 tabular-nums mt-1 flex items-center gap-1.5 flex-wrap">
-                      <Clock className="w-3.5 h-3.5 text-white/40 shrink-0" />
-                      <span>
-                        {formatTimeIST(nextProg.start)} – {formatTimeIST(nextProg.stop)}
-                      </span>
-                      <span className="text-white/25">·</span>
-                      <span>{formatDuration(nextProg.stop - nextProg.start)}</span>
-                    </p>
-                    {nextProg.desc && (
-                      <p className="text-[12px] text-white/45 mt-1.5 line-clamp-2 leading-relaxed">
-                        {nextProg.desc}
-                      </p>
-                    )}
-                  </div>
+          {/* NEXT */}
+          {nextProg && (
+            <article
+              className="flex flex-col overflow-hidden rounded-2xl border border-white/[0.08]"
+              style={{ background: SUNK }}
+            >
+              {/*
+                Phone:   thumbnail left, text right (compact, no wasted height)
+                md+:     thumbnail on top, text below (matches On Now layout)
+              */}
+              <div className="flex items-start gap-3 p-4 md:flex-col md:gap-0 md:p-0">
+                <Artwork
+                  src={nextProg.icon}
+                  film={isFilm(nextProg)}
+                  className="h-[72px] w-[128px] shrink-0 rounded-xl md:aspect-[16/7] md:h-auto md:w-full md:rounded-none"
+                  iconClass="h-5 w-5"
+                />
+                <div className="min-w-0 flex-1 md:p-4 md:pb-0">
+                  <p className="text-[13px] font-medium text-white/55">
+                    Next · {formatStartsIn(nextProg.start, nowMs)}
+                  </p>
+                  <h3
+                    className="mt-0.5 line-clamp-1 text-[16px] font-semibold tracking-[-0.01em] text-white sm:text-[17px]"
+                    title={nextProg.title}
+                  >
+                    {nextProg.title}
+                  </h3>
+                  <p className="mt-0.5 truncate text-[13px] tabular-nums text-white/50">
+                    {formatTimeIST(nextProg.start)} to {formatTimeIST(nextProg.stop)}
+                    {' · '}{kindLabel(nextProg)}
+                  </p>
                 </div>
-              ) : (
-                <p className="text-xs text-white/50 py-3">End of today&apos;s schedule.</p>
-              )}
-            </div>
-          </div>
+              </div>
+
+              <div className="p-4 pt-3">
+                <RemindButton
+                  wide
+                  reminded={reminderIds.has(nextProg.id)}
+                  title={nextProg.title}
+                  onClick={() => onToggleReminder(channel, nextProg)}
+                />
+              </div>
+            </article>
+          )}
         </div>
       )}
 
-      {/* SCHEDULE TIMELINE FOR ACTIVE CHANNEL */}
-      <div className={`${glassCard} p-4 sm:p-5`}>
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-white/[0.07] border border-white/[0.1] flex items-center justify-center shrink-0">
-              <CalendarDays className="w-4 h-4 text-white/75" />
+      {/* ---- SCHEDULE --------------------------------------------- */}
+      <div
+        className="overflow-hidden rounded-2xl border border-white/[0.08]"
+        style={{ background: SURFACE }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <ChannelLogo src={channel.logo} name={channel.name} size="sm" />
+            <div className="min-w-0">
+              <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-white">
+                {dayOffset === 0 ? "Today's shows" : "Tomorrow's shows"}
+              </h3>
+              <p className="truncate text-[13px] text-white/45">On {channel.name}</p>
             </div>
-            <h3 className="text-[14.5px] sm:text-[15.5px] font-semibold tracking-[-0.015em] text-white/95 truncate">
-              {channel.name} Schedule
-            </h3>
-            {source === 'jiotv-live' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/12 border border-emerald-400/20 text-emerald-300 text-[10px] font-medium shrink-0">
-                <span className="w-1 h-1 rounded-full bg-emerald-400" />
-                Live EPG
-              </span>
-            )}
           </div>
-
-          <div className="flex items-center flex-wrap gap-2">
-            {/* Day Toggle Pill */}
-            <div className="flex items-center bg-white/[0.05] border border-white/[0.09] p-0.5 rounded-full text-[11.5px]">
-              <button
-                type="button"
-                onClick={() => setDayOffset(0)}
-                className={`px-3 py-1 rounded-full transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                  dayOffset === 0
-                    ? 'bg-white text-[#090C12] font-semibold shadow-sm'
-                    : 'text-white/60 hover:text-white font-medium'
-                }`}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setDayOffset(1)}
-                className={`px-3 py-1 rounded-full transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                  dayOffset === 1
-                    ? 'bg-white text-[#090C12] font-semibold shadow-sm'
-                    : 'text-white/60 hover:text-white font-medium'
-                }`}
-              >
-                Tomorrow
-              </button>
-            </div>
-
-            {/* Filter Toggle Pill */}
-            <div className="flex items-center bg-white/[0.05] border border-white/[0.09] p-0.5 rounded-full text-[11.5px]">
-              {(['upcoming', 'all', 'movies'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setFilter(f)}
-                  className={`px-3 py-1 rounded-full transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    filter === f
-                      ? 'bg-white/[0.16] text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]'
-                      : 'text-white/60 hover:text-white font-medium'
-                  }`}
-                >
-                  {f === 'movies' ? 'Movies' : f === 'upcoming' ? 'Upcoming' : 'Full Day'}
-                </button>
-              ))}
-            </div>
-
-            {/* Full TV Guide Link Pill */}
-            <button
-              type="button"
-              onClick={onOpenFullGuide}
-              className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-white/[0.07] border border-white/[0.11] hover:bg-white/[0.14] text-[11.5px] font-medium text-white/85 hover:text-white transition-all duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-            >
-              <span>TV Guide</span>
-              <ChevronRight className="w-3.5 h-3.5 text-white/55" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenFullGuide}
+            className={`flex h-10 shrink-0 items-center gap-1 rounded-lg pl-3 pr-2 text-[14px] font-medium text-white/75 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white ${FOCUS}`}
+          >
+            All channels
+            <ChevronRight className="h-4 w-4 text-white/45" />
+          </button>
         </div>
 
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-2.5">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]"
-              >
-                <div className="w-16 h-12 rounded-lg bg-white/[0.06] animate-pulse shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-3 w-24 rounded bg-white/[0.06] animate-pulse" />
-                  <div className="h-3.5 w-3/4 rounded bg-white/[0.08] animate-pulse" />
-                  <div className="h-3 w-16 rounded bg-white/[0.04] animate-pulse" />
-                </div>
-              </div>
-            ))}
+        {/* Controls */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-4 pb-3">
+          <div
+            role="group"
+            aria-label="Choose day"
+            className="flex items-center rounded-full border border-white/[0.08] bg-white/[0.04] p-0.5"
+          >
+            <button type="button" aria-pressed={dayOffset === 0} onClick={() => setDayOffset(0)} className={segBtn(dayOffset === 0)}>Today</button>
+            <button type="button" aria-pressed={dayOffset === 1} onClick={() => setDayOffset(1)} className={segBtn(dayOffset === 1)}>Tomorrow</button>
           </div>
-        ) : followingList.length === 0 ? (
-          <div className="py-8 px-4 text-center rounded-xl bg-white/[0.025] border border-white/[0.06]">
-            <Info className="w-4 h-4 text-white/40 mx-auto mb-2" />
-            <p className="text-[12.5px] text-white/60">
-              {dayOffset === 1
-                ? 'Tomorrow schedule loads from JioTV EPG when available.'
-                : filter === 'movies'
-                ? 'No movies scheduled today. Try Upcoming or Full Day.'
-                : 'Schedule not published for this channel today.'}
+
+          <button
+            type="button"
+            aria-pressed={filmsOnly}
+            onClick={() => setFilmsOnly((v) => !v)}
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full border px-4 text-[14px] transition-colors duration-150 ${FOCUS} ${filmsOnly
+                ? 'border-white bg-white font-semibold text-[#1D2025]'
+                : 'border-white/10 font-medium text-white/65 hover:bg-white/[0.05] hover:text-white'
+              }`}
+          >
+            {filmsOnly && <Check className="-ml-0.5 h-3.5 w-3.5" strokeWidth={2.75} />}
+            Films only
+          </button>
+        </div>
+
+        {/* List body */}
+        {loading ? (
+          <ul className="space-y-0.5 p-2 motion-safe:animate-pulse">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <li key={i} className="flex items-center gap-3 px-2 py-2">
+                {/* time column placeholder */}
+                <div className="hidden h-4 w-14 shrink-0 rounded bg-white/[0.07] sm:block" />
+                {/* thumbnail placeholder — always visible */}
+                <div className="h-[42px] w-[76px] shrink-0 rounded-lg bg-white/[0.06] sm:h-[50px] sm:w-[88px]" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="h-4 w-3/5 rounded bg-white/[0.07]" />
+                  <div className="h-3 w-2/5 rounded bg-white/[0.04]" />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : list.length === 0 && earlierCount === 0 ? (
+          <div className="px-6 py-10 text-center">
+            <p className="mx-auto max-w-[280px] text-[14px] leading-relaxed text-white/55">
+              {emptyText}
             </p>
+            {filmsOnly && (
+              <button
+                type="button"
+                onClick={() => setFilmsOnly(false)}
+                className={`mt-4 inline-flex h-10 items-center rounded-lg border border-white/15 px-4 text-[14px] font-semibold text-white transition-colors hover:bg-white hover:text-[#1D2025] ${FOCUS}`}
+              >
+                Show all shows
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-2.5 max-h-[300px] overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.16)_transparent]">
-            {followingList.map((prog) => {
-              const isLiveNow = prog.start <= nowMs && prog.stop > nowMs;
-              const isFuture = prog.start > nowMs;
-              const reminded = reminderIds.has(prog.id);
+          <>
+            {dayOffset === 0 && earlierCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowEarlier((v) => !v)}
+                className={`w-full px-4 py-3 text-left text-[13px] font-medium text-white/50 transition-colors duration-150 hover:text-white ${FOCUS}`}
+              >
+                {showEarlier
+                  ? 'Hide earlier shows'
+                  : `Show ${earlierCount} earlier ${earlierCount === 1 ? 'show' : 'shows'}`}
+              </button>
+            )}
 
-              return (
-                <div
-                  key={prog.id}
-                  className={`flex items-start gap-3 p-2.5 rounded-xl border transition-all duration-150 ${
-                    isLiveNow
-                      ? 'bg-white/[0.09] border-emerald-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
-                      : 'bg-white/[0.025] border-white/[0.06] hover:bg-white/[0.065] hover:border-white/[0.12]'
-                  }`}
-                >
-                  <ShowPoster src={prog.icon} title={prog.title} isMovie={prog.isMovie} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={`text-[11px] tabular-nums font-medium ${
-                          isLiveNow ? 'text-emerald-300' : 'text-white/50'
-                        }`}
-                      >
-                        {formatTimeIST(prog.start)} – {formatTimeIST(prog.stop)}
-                      </span>
-                      {isLiveNow ? (
-                        <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold tracking-[0.06em] text-emerald-400 shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
-                          LIVE
-                        </span>
-                      ) : isFuture ? (
-                        <button
-                          type="button"
-                          onClick={() => onToggleReminder(channel, prog)}
-                          title={reminded ? 'Cancel Reminder' : 'Set Reminder'}
-                          className={`p-1.5 rounded-full transition-all duration-150 active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                            reminded
-                              ? 'bg-white text-[#090C12] shadow-sm'
-                              : 'text-white/45 hover:text-white hover:bg-white/[0.1]'
-                          }`}
-                        >
-                          {reminded ? (
-                            <BellRing className="w-3 h-3" />
-                          ) : (
-                            <Bell className="w-3 h-3" />
-                          )}
-                        </button>
-                      ) : null}
-                    </div>
-                    <p
-                      className="text-[12.5px] font-semibold tracking-[-0.01em] text-white/95 truncate mt-0.5"
-                      title={prog.title}
+            {/*
+              KEY FIX — scroll trap:
+              Mobile:   no max-height, no overflow → list flows with the page,
+                        touch scroll is never trapped inside a nested container.
+              sm and up: constrained height + inner scroll, overscroll-contain
+                        keeps it tidy in the panel layout.
+            */}
+            <div
+              ref={scrollRef}
+              className="sm:max-h-[460px] sm:overflow-y-auto sm:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              <ul
+                ref={listRef}
+                key={`${dayOffset}-${filmsOnly}-${showEarlier}`}
+                onKeyDown={onListKeyDown}
+                className="nn-fade space-y-0.5 px-2 pb-2"
+              >
+                {list.map((prog) => {
+                  const live = prog.start <= nowMs && prog.stop > nowMs;
+                  const ended = prog.stop <= nowMs;
+                  const future = prog.start > nowMs;
+                  const pct = live ? getProgressPercent(prog.start, prog.stop, nowMs) : 0;
+
+                  return (
+                    <li
+                      key={prog.id}
+                      data-live={live ? 'true' : undefined}
+                      className={`relative flex min-h-[62px] items-center gap-3 rounded-xl px-2 py-2 transition-colors duration-150 ${live ? 'bg-white/[0.07]' : 'hover:bg-white/[0.03]'
+                        } ${ended ? 'opacity-40' : ''}`}
                     >
-                      {prog.title}
-                    </p>
-                    <div className="flex items-center gap-1.5 mt-1">
-                      <span
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${
-                          prog.isMovie
-                            ? 'bg-amber-400/15 border-amber-300/20 text-amber-200'
-                            : 'bg-white/[0.05] border-white/[0.08] text-white/55'
-                        }`}
-                      >
-                        {prog.isMovie ? 'Movie' : prog.category}
-                      </span>
-                      <span className="text-[10px] text-white/40 tabular-nums">
-                        {formatDuration(prog.stop - prog.start)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                      {live && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-r bg-white"
+                        />
+                      )}
+
+                      {/* Time column — desktop only (on mobile it goes in the subtitle) */}
+                      <div className="hidden w-[64px] shrink-0 pl-1 sm:block">
+                        <p className={`text-[14px] tabular-nums ${live ? 'font-semibold text-white' : 'font-medium text-white/65'}`}>
+                          {formatTimeIST(prog.start)}
+                        </p>
+                        {live && (
+                          <p className="mt-0.5 text-[12px] font-medium" style={{ color: OK }}>
+                            On now
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Thumbnail — ALWAYS visible (this was the mobile bug) */}
+                      <Artwork
+                        src={prog.icon}
+                        film={isFilm(prog)}
+                        className="h-[42px] w-[76px] rounded-lg sm:h-[50px] sm:w-[88px]"
+                      />
+
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`truncate text-[15px] ${live ? 'font-semibold text-white' : 'font-medium text-white/90'}`}
+                          title={prog.title}
+                        >
+                          {prog.title}
+                        </p>
+                        <p className="mt-0.5 truncate text-[13px] tabular-nums text-white/45">
+                          {/* On mobile, include the start time inline */}
+                          <span className="sm:hidden">
+                            {live
+                              ? <span style={{ color: OK }}>On now · </span>
+                              : `${formatTimeIST(prog.start)} · `}
+                          </span>
+                          {kindLabel(prog)} · {formatDuration(prog.stop - prog.start)}
+                        </p>
+                        {live && (
+                          <span
+                            aria-hidden="true"
+                            className="mt-1.5 block h-[2px] w-full max-w-[160px] overflow-hidden rounded-full bg-white/10"
+                          >
+                            <span
+                              className="block h-full rounded-full bg-white"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </span>
+                        )}
+                      </div>
+
+                      {future && (
+                        <RemindButton
+                          reminded={reminderIds.has(prog.id)}
+                          title={prog.title}
+                          onClick={() => onToggleReminder(channel, prog)}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </>
         )}
       </div>
     </section>

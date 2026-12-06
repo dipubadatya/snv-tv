@@ -1,5 +1,7 @@
+
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Star, Search, X, SlidersHorizontal, CalendarCheck } from 'lucide-react';
+import { Star, Search, X, SlidersHorizontal, Check } from 'lucide-react';
 import { Channel, CategorySelection, EpgSummaryEntry } from '../types';
 import { ChannelLogo } from './ChannelLogo';
 import { formatTimeIST, getProgressPercent } from '../utils/time';
@@ -23,45 +25,40 @@ interface ChannelListProps {
   nowMs: number;
 }
 
-/* ------------------------------------------------------------------ */
-/* Spatial Glass Tokens                                                */
-/* ------------------------------------------------------------------ */
+const SURFACE = '#1D2025';
+const FAV = '#E5B85C';
+const PAGE = 60;
+const STEP = 80;
 
-const CHIP_BASE =
-  'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] tracking-[-0.01em] transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50';
-const CHIP_ON =
-  'border-white bg-white text-[#10141D] font-semibold shadow-[0_3px_12px_rgba(255,255,255,0.22)]';
-const CHIP_OFF =
-  'border-white/[0.14] bg-white/[0.07] text-white/75 font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.14] hover:border-white/[0.22] hover:text-white';
+/* Inset ring: never clipped by the scroll container. */
+const FOCUS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70';
 
-interface ChipProps {
+/* --- Chip --------------------------------------------------------- */
+
+const Chip: React.FC<{
   active: boolean;
   onClick: () => void;
   title?: string;
+  toggle?: boolean;
   children: React.ReactNode;
-}
-
-const Chip: React.FC<ChipProps> = ({ active, onClick, title, children }) => (
+}> = ({ active, onClick, title, toggle, children }) => (
   <button
     type="button"
     onClick={onClick}
     title={title}
     aria-pressed={active}
-    className={`${CHIP_BASE} ${active ? CHIP_ON : CHIP_OFF}`}
+    className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] transition-colors duration-150 ${FOCUS} ${active
+        ? 'border-white bg-white font-semibold text-[#1D2025]'
+        : 'border-white/10 font-medium text-white/70 hover:bg-white/[0.05] hover:text-white'
+      }`}
   >
+    {toggle && active && <Check className="-ml-0.5 h-3.5 w-3.5" strokeWidth={2.75} />}
     {children}
   </button>
 );
 
-const ROW_BASE =
-  'group relative flex min-h-[64px] cursor-pointer items-center gap-3 rounded-2xl border px-3 py-2.5 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 active:scale-[0.99]';
-const ROW_ACTIVE =
-  'border-white/[0.22] bg-white/[0.13] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_24px_-6px_rgba(0,0,0,0.45)]';
-const ROW_IDLE =
-  'border-transparent bg-transparent hover:border-white/[0.12] hover:bg-white/[0.07] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
-
-const PAGE = 60;
-const STEP = 80;
+/* --- Component ---------------------------------------------------- */
 
 export const ChannelList: React.FC<ChannelListProps> = ({
   channels,
@@ -84,6 +81,7 @@ export const ChannelList: React.FC<ChannelListProps> = ({
   const [visibleCount, setVisibleCount] = useState(PAGE);
   const [autoLoad, setAutoLoad] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setVisibleCount(PAGE);
@@ -93,31 +91,34 @@ export const ChannelList: React.FC<ChannelListProps> = ({
     setAutoLoad(typeof IntersectionObserver !== 'undefined');
   }, []);
 
+  const subMode = category.type === 'genre' ? 'language' : 'genre';
+
   const subChips = useMemo(() => {
     const counts = new Map<string, number>();
-    const mode = category.type === 'genre' ? 'language' : 'genre';
     for (const ch of channels) {
-      const k = mode === 'language' ? ch.language : ch.genre;
+      const k = subMode === 'language' ? ch.language : ch.genre;
       counts.set(k, (counts.get(k) || 0) + 1);
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 12);
-  }, [channels, category.type]);
+  }, [channels, subMode]);
 
-  const filteredChannels = useMemo(() => {
-    const mode = category.type === 'genre' ? 'language' : 'genre';
-    return channels.filter((ch) => {
-      if (subFilter !== 'All') {
-        const val = mode === 'language' ? ch.language : ch.genre;
-        if (val !== subFilter) return false;
-      }
-      if (hdOnly && !ch.isHD) return false;
-      if (epgOnly && !epgSummary[ch.id]?.now) return false;
-      return true;
-    });
-  }, [channels, category.type, subFilter, hdOnly, epgOnly, epgSummary]);
+  const filteredChannels = useMemo(
+    () =>
+      channels.filter((ch) => {
+        if (subFilter !== 'All') {
+          const val = subMode === 'language' ? ch.language : ch.genre;
+          if (val !== subFilter) return false;
+        }
+        if (hdOnly && !ch.isHD) return false;
+        if (epgOnly && !epgSummary[ch.id]?.now) return false;
+        return true;
+      }),
+    [channels, subMode, subFilter, hdOnly, epgOnly, epgSummary],
+  );
 
+  /* Infinite load */
   useEffect(() => {
     const el = sentinelRef.current;
     if (!autoLoad || !el || visibleCount >= filteredChannels.length) return;
@@ -127,15 +128,54 @@ export const ChannelList: React.FC<ChannelListProps> = ({
           setVisibleCount((c) => Math.min(c + STEP, filteredChannels.length));
         }
       },
-      { rootMargin: '240px 0px' },
+      { root: null, rootMargin: '320px 0px' },
     );
     io.observe(el);
     return () => io.disconnect();
   }, [autoLoad, visibleCount, filteredChannels.length]);
 
+  /* Keep the playing channel in view, but only if it is off-screen.
+     Never moves the list when the user taps a row they can already see. */
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box || box.scrollHeight <= box.clientHeight) return;
+    const el = box.querySelector<HTMLElement>('[data-current="true"]');
+    if (!el) return;
+    const top = el.offsetTop;
+    const bottom = top + el.offsetHeight;
+    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
+      box.scrollTo({ top: top - box.clientHeight / 2 + el.offsetHeight / 2, behavior: 'smooth' });
+    }
+  }, [activeChannel?.id]);
+
+  /* Spatial navigation hook handles list rows, stars, and cross-zone movement */
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (e.defaultPrevented) return;
+    const box = scrollRef.current;
+    if (!box) return;
+    const items = Array.from(box.querySelectorAll<HTMLElement>('[data-item]'));
+    const current = document.activeElement as HTMLElement | null;
+    const idx = items.findIndex((it) => current && it.contains(current));
+    if (idx === -1) return;
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? Math.min(idx + 1, items.length - 1) : Math.max(idx - 1, 0);
+      items[next].querySelector<HTMLElement>('[data-row]')?.focus();
+      items[next].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (e.key === 'ArrowRight' && current?.hasAttribute('data-row')) {
+      e.preventDefault();
+      items[idx].querySelector<HTMLElement>('[data-fav]')?.focus();
+    } else if (e.key === 'ArrowLeft' && current?.hasAttribute('data-fav')) {
+      e.preventDefault();
+      items[idx].querySelector<HTMLElement>('[data-row]')?.focus();
+    }
+  };
+
   const visibleList = filteredChannels.slice(0, visibleCount);
   const hasMore = visibleCount < filteredChannels.length;
   const hasActiveFilters = Boolean(searchQuery) || hdOnly || epgOnly || subFilter !== 'All';
+  const total = filteredChannels.length;
 
   const resetFilters = () => {
     onSearchChange('');
@@ -145,106 +185,115 @@ export const ChannelList: React.FC<ChannelListProps> = ({
   };
 
   return (
-    <aside className="relative flex w-full shrink-0 flex-col overflow-hidden rounded-[10px] border border-white/[0.18] bg-[#1C222D]/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_20px_54px_-14px_rgba(0,0,0,0.65)] backdrop-blur-3xl xl:h-full xl:w-[385px] 2xl:w-[415px]">
-      {/* Relaxing Ambient Luminance Glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-20 -right-16 h-56 w-56 rounded-full bg-sky-300/[0.08] blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 -left-16 h-64 w-64 rounded-full bg-amber-300/[0.1] blur-3xl"
-      />
-
-      {/* Frosted Header & Filter Controls */}
-      <div className="relative z-10 shrink-0 space-y-3 border-b border-white/[0.1] bg-white/[0.03] px-4 py-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-white/95">
+    <aside
+      data-nav-zone="channels"
+      className="relative flex w-full shrink-0 flex-col rounded-xl border border-white/[0.08] xl:h-full xl:w-[400px] xl:overflow-hidden 2xl:w-[440px]"
+      style={{ background: SURFACE }}
+    >
+      {/* Header */}
+      <div className="shrink-0 space-y-3 border-b border-white/[0.07] px-4 pb-3 pt-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="truncate text-[18px] font-semibold tracking-[-0.01em] text-white">
               {category.label}
             </h2>
-            <span className="shrink-0 rounded-full border border-white/[0.14] bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-white/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
-              {filteredChannels.length.toLocaleString()}
-            </span>
+            <p className="mt-0.5 text-[13px] tabular-nums text-white/45" aria-live="polite">
+              {total.toLocaleString()} {total === 1 ? 'channel' : 'channels'}
+            </p>
           </div>
-
           <div className="flex shrink-0 items-center gap-1.5">
-            <Chip active={hdOnly} onClick={() => onHdOnlyChange(!hdOnly)} title="HD channels only">
+            <Chip toggle active={hdOnly} onClick={() => onHdOnlyChange(!hdOnly)} title="Show HD channels only">
               HD
             </Chip>
             <Chip
+              toggle
               active={epgOnly}
               onClick={() => onEpgOnlyChange(!epgOnly)}
-              title="Channels with a live TV schedule"
+              title="Show only channels that list what is on now"
             >
-              <CalendarCheck className="h-3.5 w-3.5" />
-              <span>EPG</span>
+              With guide
             </Chip>
           </div>
         </div>
 
-        {/* Frosted Pill Search Input */}
+        {/* Search */}
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/45" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
           <input
-            type="text"
+            type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filter channels or shows…"
-            aria-label="Filter channels"
-            className="h-9 w-full rounded-full border border-white/[0.14] bg-white/[0.07] pl-9 pr-9 text-[12.5px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none transition-all duration-150 placeholder:text-white/45 focus:border-white/[0.28] focus:bg-white/[0.12] focus:ring-2 focus:ring-white/25"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                e.stopPropagation();
+                onSearchChange('');
+              }
+            }}
+            placeholder="Search channels or shows"
+            aria-label="Search channels or shows"
+            enterKeyHint="search"
+            className="h-11 w-full rounded-lg border border-white/10 bg-white/[0.04] pl-10 pr-10 text-[15px] text-white outline-none transition-colors duration-150 placeholder:text-white/35 focus:border-white/30 focus:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
-              aria-label="Clear filter"
-              className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.14] hover:text-white"
+              aria-label="Clear search"
+              className={`absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-white/50 transition-colors hover:bg-white/[0.08] hover:text-white ${FOCUS}`}
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {/* Contextual Sub-Filter Pills */}
+        {/* Narrow-down chips (language inside a genre, genre everywhere else) */}
         {subChips.length > 1 && (
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div
+            role="group"
+            aria-label={subMode === 'language' ? 'Filter by language' : 'Filter by genre'}
+            className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             <Chip active={subFilter === 'All'} onClick={() => onSubFilterChange('All')}>
               All
             </Chip>
             {subChips.map(([label, cnt]) => (
               <Chip key={label} active={subFilter === label} onClick={() => onSubFilterChange(label)}>
                 <span>{label}</span>
-                <span className="text-[10px] tabular-nums opacity-65">{cnt}</span>
+                <span className="tabular-nums opacity-55">{cnt}</span>
               </Chip>
             ))}
+            <span aria-hidden="true" className="w-6 shrink-0" />
           </div>
         )}
       </div>
 
-      {/* Scrollable Channel Rows */}
-      <div className="relative z-10 space-y-1 p-2.5 pb-3.5 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {/* Channels */}
+      <div
+        ref={scrollRef}
+        onKeyDown={onListKeyDown}
+        className="relative p-2 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {visibleList.length === 0 ? (
           <div className="px-6 py-14 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.16] bg-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
-              <SlidersHorizontal className="h-5 w-5 text-white/60" />
-            </div>
-            <p className="text-[14px] font-semibold text-white/90">No channels match</p>
-            <p className="mt-1 text-[12px] text-white/50">
-              Clear the search filter or turn off HD / EPG.
+            <SlidersHorizontal className="mx-auto mb-3 h-6 w-6 text-white/30" />
+            <p className="text-[15px] font-medium text-white/85">No channels found</p>
+            <p className="mx-auto mt-1.5 max-w-[280px] text-[13px] leading-relaxed text-white/45">
+              {searchQuery
+                ? `Nothing matches "${searchQuery}". Check the spelling or try a shorter word.`
+                : 'No channel fits these filters. Turn one off to see more.'}
             </p>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetFilters}
-                className="mt-4 inline-flex h-9 items-center rounded-full border border-white/[0.18] bg-white/[0.1] px-4 text-[12px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-all duration-150 hover:bg-white hover:text-[#10141D] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                className={`mt-5 inline-flex h-10 items-center rounded-lg border border-white/15 px-4 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-white hover:text-[#1D2025] ${FOCUS}`}
               >
-                Reset filters
+                Clear all filters
               </button>
             )}
           </div>
         ) : (
-          <>
+          <ul className="space-y-0.5">
             {visibleList.map((ch) => {
               const isActive = activeChannel?.id === ch.id;
               const isFav = favorites.has(ch.id);
@@ -252,140 +301,117 @@ export const ChannelList: React.FC<ChannelListProps> = ({
               const nowProg = epg?.now || null;
               const nextProg = epg?.next || null;
               const pct = nowProg ? getProgressPercent(nowProg.start, nowProg.stop, nowMs) : 0;
+              const displayNo = ch.channelNumber ?? ch.channelNo;
 
               return (
-                <div
+                <li
                   key={ch.id}
-                  onClick={() => onSelectChannel(ch)}
-                  role="button"
-                  tabIndex={0}
-                  aria-current={isActive ? 'true' : undefined}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectChannel(ch);
-                    }
-                  }}
-                  className={`${ROW_BASE} ${isActive ? ROW_ACTIVE : ROW_IDLE}`}
+                  data-item
+                  data-current={isActive ? 'true' : undefined}
+                  className={`group relative flex items-center rounded-lg transition-colors duration-150 ${isActive ? 'currently-playing bg-white/[0.08]' : 'hover:bg-white/[0.04]'
+                    }`}
                 >
-                  {/* Luminous Active Indicator Pill */}
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.85)]"
+                      className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r bg-white"
                     />
                   )}
 
-                  {/* Channel Number & Logo Plate */}
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    <span
-                      className={`w-7 text-right text-[11px] font-semibold tabular-nums sm:w-8 ${
-                        isActive ? 'text-white/90' : 'text-white/40 group-hover:text-white/60'
-                      }`}
-                    >
-                      {ch.channelNo}
-                    </span>
-                    <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
-                  </div>
-
-                  {/* Channel Title & Live EPG Metadata */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`truncate text-[13.5px] font-semibold tracking-[-0.01em] ${
-                          isActive ? 'text-white' : 'text-white/90 group-hover:text-white'
-                        }`}
-                      >
-                        {ch.name}
-                      </span>
-                      {ch.isHD && (
-                        <span className="shrink-0 rounded-md border border-white/[0.16] bg-white/[0.07] px-1.5 py-px text-[9px] font-semibold tracking-[0.04em] text-white/75">
-                          HD
-                        </span>
-                      )}
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto flex h-3 shrink-0 items-end gap-[2px]"
-                        >
-                          <span className="h-full w-[2px] rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] motion-safe:animate-pulse" />
-                          <span className="h-[55%] w-[2px] rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] motion-safe:animate-pulse [animation-delay:250ms]" />
-                          <span className="h-[80%] w-[2px] rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] motion-safe:animate-pulse [animation-delay:500ms]" />
-                        </span>
-                      )}
-                    </div>
-
-                    {nowProg ? (
-                      <div className="mt-1 space-y-1">
-                        <p className="truncate text-[12px] font-medium text-white/75">
-                          {nowProg.title}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.12]">
-                            <div
-                              className="h-full rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] transition-[width] duration-1000 ease-linear"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="shrink-0 text-[10px] font-medium tabular-nums text-white/45">
-                            {formatTimeIST(nowProg.stop)}
-                          </span>
-                        </div>
-                        {nextProg && (
-                          <p className="truncate text-[11px] text-white/45">
-                            <span className="tabular-nums text-white/55">
-                              {formatTimeIST(nextProg.start)}
-                            </span>
-                            {' · '}
-                            {nextProg.title}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="mt-0.5 truncate text-[11.5px] text-white/45">
-                        {ch.language} · {ch.genre}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Favorite Toggle Orb */}
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleFavorite(ch.id);
-                    }}
-                    aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'}
-                    aria-pressed={isFav}
-                    title={isFav ? 'Remove from favorites' : 'Add to favorites'}
-                    className={`-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-150 hover:bg-white/[0.1] active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 ${
-                      isFav
-                        ? 'text-amber-300'
-                        : 'text-white/35 opacity-65 group-hover:opacity-100 hover:text-white/90 focus-visible:opacity-100'
-                    }`}
+                    data-row
+                    onClick={() => onSelectChannel(ch)}
+                    aria-current={isActive ? 'true' : undefined}
+                    className={`flex min-h-[64px] min-w-0 flex-1 items-center gap-3 rounded-lg py-2.5 pl-2 pr-1 text-left ${FOCUS}`}
                   >
-                    <Star
-                      className={`h-4 w-4 transition-transform duration-150 ${
-                        isFav ? 'fill-amber-300 drop-shadow-[0_0_8px_rgba(252,211,77,0.6)]' : ''
-                      }`}
-                    />
+                    <span
+                      className={`w-8 shrink-0 text-right text-[13px] tabular-nums ${isActive ? 'font-semibold text-[#00ff88]' : 'text-white/45'
+                        }`}
+                    >
+                      {displayNo}
+                    </span>
+
+                    <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
+
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span
+                          className={`truncate text-[15px] ${isActive ? 'font-semibold text-white' : 'font-medium text-white/90'
+                            }`}
+                        >
+                          {ch.name}
+                        </span>
+                        {ch.isHD && (
+                          <span className="shrink-0 rounded border border-white/15 px-1 text-[11px] font-semibold leading-[16px] text-white/55">
+                            HD
+                          </span>
+                        )}
+                        {isActive && <span className="sr-only">(now playing)</span>}
+                      </span>
+
+                      {nowProg ? (
+                        <>
+                          <span className="mt-0.5 block truncate text-[13px] text-white/60">
+                            {nowProg.title}
+                          </span>
+                          <span className="mt-1.5 flex items-center gap-2.5">
+                            <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/10">
+                              <span
+                                className={`block h-full rounded-full transition-[width] duration-1000 ease-linear ${isActive ? 'bg-white' : 'bg-white/45'
+                                  }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </span>
+                            <span className="shrink-0 text-[13px] tabular-nums text-white/40">
+                              until {formatTimeIST(nowProg.stop)}
+                            </span>
+                          </span>
+                          {nextProg && (
+                            <span className="mt-1 hidden truncate text-[13px] text-white/40 sm:block">
+                              Next {formatTimeIST(nextProg.start)} · {nextProg.title}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="mt-0.5 block truncate text-[13px] text-white/45">
+                          {ch.language} · {ch.genre}
+                        </span>
+                      )}
+                    </span>
                   </button>
-                </div>
+
+                  <button
+                    type="button"
+                    data-fav
+                    onClick={() => onToggleFavorite(ch.id)}
+                    aria-label={isFav ? `Remove ${ch.name} from favourites` : `Add ${ch.name} to favourites`}
+                    aria-pressed={isFav}
+                    title={isFav ? 'Remove from favourites' : 'Add to favourites'}
+                    className={`mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-[opacity,color,background-color] duration-150 hover:bg-white/[0.08] ${FOCUS} ${isFav
+                        ? ''
+                        : 'text-white/35 hover:text-white sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 sm:group-focus-within:opacity-100'
+                      }`}
+                    style={isFav ? { color: FAV } : undefined}
+                  >
+                    <Star className="h-[18px] w-[18px]" fill={isFav ? FAV : 'none'} />
+                  </button>
+                </li>
               );
             })}
+          </ul>
+        )}
 
-            {hasMore && autoLoad && <div ref={sentinelRef} aria-hidden="true" className="h-px" />}
+        {hasMore && autoLoad && <div ref={sentinelRef} aria-hidden="true" className="h-px" />}
 
-            {hasMore && !autoLoad && (
-              <button
-                type="button"
-                onClick={() => setVisibleCount((c) => c + STEP)}
-                className="mt-1.5 min-h-[42px] w-full rounded-full border border-white/[0.15] bg-white/[0.08] text-[12px] font-semibold text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-150 hover:bg-white/[0.15] hover:text-white active:scale-[0.99]"
-              >
-                Show more ({filteredChannels.length - visibleCount})
-              </button>
-            )}
-          </>
+        {hasMore && !autoLoad && (
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => c + STEP)}
+            className={`mt-2 h-11 w-full rounded-lg border border-white/10 text-[13px] font-semibold text-white/80 transition-colors duration-150 hover:bg-white/[0.05] hover:text-white ${FOCUS}`}
+          >
+            Show {Math.min(STEP, total - visibleCount)} more channels
+          </button>
         )}
       </div>
     </aside>

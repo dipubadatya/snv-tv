@@ -1,262 +1,252 @@
 
-
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface ChannelLogoProps {
   src: string;
   name: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   /**
-   * Plate behind the artwork.
-   *  - 'auto'  : graphite plate by default (broadcast marks are drawn for dark
-   *             UIs); flips to white when the artwork is detected as dark or
-   *             brings its own light background. Detection is best-effort.
-   *  - 'light' : always white plate (YouTube TV style)
-   *  - 'dark'  : always graphite plate (Apple TV / Plex style)
+   * - 'auto'  : light tile; flips to a dark tile only for near-white logos
+   * - 'light' : always light tile
+   * - 'dark'  : always dark tile
    */
   variant?: 'auto' | 'light' | 'dark';
+  /**
+   * - 'auto'    : full-bleed card images fill edge-to-edge ('cover'); transparent cutouts fit cleanly ('contain')
+   * - 'cover'   : always fill the entire card edge-to-edge
+   * - 'contain' : always fit the full logo inside without cropping
+   */
+  fit?: 'auto' | 'cover' | 'contain';
   className?: string;
 }
 
 type LogoSize = NonNullable<ChannelLogoProps['size']>;
 type Plate = 'light' | 'dark';
+type FitMode = 'cover' | 'contain';
 
-/**
- * Tile metrics follow the squircle proportions used by Apple TV / YouTube TV:
- * corner radius ≈ 25% of the tile and a small inset so the mark never touches
- * the edge. Shadow depth scales with the tile so xs chips don't float.
- */
-const SIZE_CLASSES: Record<LogoSize, string> = {
-  xs: 'w-7 h-7 rounded-[7px] p-[3px] text-[9px] shadow-[0_4px_10px_-4px_rgba(0,0,0,0.55)]',
-  sm: 'w-9 h-9 rounded-[9px] p-1 text-[10px] shadow-[0_6px_14px_-6px_rgba(0,0,0,0.6)]',
-  md: 'w-11 h-11 rounded-[11px] p-[5px] text-xs shadow-[0_8px_20px_-8px_rgba(0,0,0,0.65)]',
-  lg: 'w-14 h-14 rounded-[14px] p-1.5 text-sm shadow-[0_12px_28px_-10px_rgba(0,0,0,0.7)]',
+interface ProbeResult {
+  status: 'ok' | 'unknown' | 'broken';
+  plate: Plate;
+  fit: FitMode;
+}
+
+/* Bigger card sizes with zero/minimal padding so logos fill the tile prominently. */
+const SIZES: Record<LogoSize, { box: string; containPad: string; text: string }> = {
+  xs: { box: 'h-9 w-9 rounded-[9px]', containPad: 'p-[2px]', text: 'text-[11px]' },
+  sm: { box: 'h-12 w-12 rounded-[12px]', containPad: 'p-[2px]', text: 'text-[14px]' },
+  md: { box: 'h-16 w-16 rounded-[14px]', containPad: 'p-[3px]', text: 'text-[17px]' },
+  lg: { box: 'h-20 w-20 rounded-[18px]', containPad: 'p-[4px]', text: 'text-[22px]' },
 };
 
-/**
- * Broadcast-network style colour pairs. A channel name is hashed to one pair so
- * its fallback tile is always the same colour — the trick real EPGs use to give
- * every channel a recognisable identity before the logo ever loads.
- */
-const BRAND_GRADIENTS: ReadonlyArray<readonly [string, string]> = [
-  ['#0f2a5f', '#2f6fe4'], // sky blue
-  ['#5a1a3c', '#d9388a'], // magenta
-  ['#0c3f33', '#1fa985'], // emerald
-  ['#4a1d0a', '#e8712b'], // burnt orange
-  ['#2a1a5e', '#7a4dff'], // violet
-  ['#5c1414', '#e23b3b'], // red
-  ['#0b3b4f', '#1fa6d6'], // cyan
-  ['#3d2a08', '#d9a21b'], // gold
-  ['#1f2937', '#5b6b7f'], // graphite
-];
+const PLATE_BG: Record<Plate, string> = {
+  light: '#F6F6F3',
+  dark: '#2A2D33',
+};
 
-/** Graphite slab with light falling from the top-left — never a flat black box. */
-const DARK_PLATE = 'linear-gradient(160deg, #2f3540 0%, #1a1e26 100%)';
+const probeCache = new Map<string, ProbeResult>();
+const probePending = new Map<string, Promise<ProbeResult>>();
 
 const hashName = (value: string): number => {
   let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
-  }
+  for (let i = 0; i < value.length; i += 1) hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
   return hash;
 };
 
 const getInitials = (name: string): string => {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const first = words[0];
-  const second = words[1];
-  if (!first) return '';
-  if (!second) return first.slice(0, 2).toUpperCase();
-  return `${first[0] ?? ''}${second[0] ?? ''}`.toUpperCase();
+  const words = name
+    .replace(/\b(HD|SD|FHD|4K|TV)\b/gi, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'TV';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
 };
 
+const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
 /**
- * Samples the artwork on a 24×24 canvas to decide which plate keeps it legible.
- * Only possible when the host allows CORS — otherwise the canvas is tainted and
- * we quietly keep the default plate.
- * Resolves 'light' | 'dark' when detected, undefined when unknown, null when the
- * file is a placeholder too small to be a real logo.
+ * Inspects image pixels to determine:
+ * 1. Background contrast ('dark' tile only for near-white transparent cutouts).
+ * 2. Edge-to-edge coverage ('cover' for full-bleed square/card images, 'contain' for transparent marks).
  */
-const detectPlate = (src: string): Promise<Plate | undefined | null> =>
-  new Promise((resolve) => {
-    if (typeof window === 'undefined' || typeof Image === 'undefined') {
-      resolve(undefined);
-      return;
+const probe = (src: string): Promise<ProbeResult> => {
+  const cached = probeCache.get(src);
+  if (cached) return Promise.resolve(cached);
+  const pending = probePending.get(src);
+  if (pending) return pending;
+
+  const task = new Promise<ProbeResult>((resolve) => {
+    if (typeof Image === 'undefined') {
+      return resolve({ status: 'unknown', plate: 'light', fit: 'contain' });
     }
-    const probe = new Image();
-    probe.crossOrigin = 'anonymous';
-    probe.referrerPolicy = 'no-referrer';
-    probe.onload = () => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
       try {
-        if (probe.naturalWidth > 0 && probe.naturalWidth < 16) {
-          resolve(null);
-          return;
+        if (img.naturalWidth > 0 && img.naturalWidth < 16) {
+          return resolve({ status: 'broken', plate: 'light', fit: 'contain' });
         }
-        const size = 24;
+        const n = 32;
         const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(undefined);
-          return;
-        }
-        ctx.drawImage(probe, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-        const total = size * size;
+        canvas.width = n;
+        canvas.height = n;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return resolve({ status: 'unknown', plate: 'light', fit: 'contain' });
+
+        ctx.drawImage(img, 0, 0, n, n);
+        const { data } = ctx.getImageData(0, 0, n, n);
+
+        const total = n * n;
         let opaque = 0;
-        let luminance = 0;
+        let markLum = 0;
         for (let i = 0; i < data.length; i += 4) {
           if (data[i + 3] < 40) continue;
           opaque += 1;
-          luminance += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          markLum += lum(data[i], data[i + 1], data[i + 2]);
         }
         if (opaque === 0) {
-          resolve(undefined); // nothing readable (e.g. SVG without intrinsic size)
-          return;
+          return resolve({ status: 'unknown', plate: 'light', fit: 'contain' });
         }
-        const avg = luminance / opaque;
-        const hasOwnBackground = opaque / total > 0.85;
-        // Transparent artwork → contrast against the mark.
-        // Opaque artwork (JPEG etc.) → match its background so the edges vanish.
-        resolve(hasOwnBackground ? (avg > 140 ? 'light' : 'dark') : avg > 150 ? 'dark' : 'light');
+
+        const coverage = opaque / total;
+        const avg = markLum / opaque;
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        const isRoughlySquare = aspect >= 0.75 && aspect <= 1.35;
+
+        // Full-bleed opaque icons/cards look best edge-to-edge ('cover')
+        const detectedFit: FitMode = coverage > 0.82 && isRoughlySquare ? 'cover' : 'contain';
+        const detectedPlate: Plate = coverage < 0.6 && avg > 205 ? 'dark' : 'light';
+
+        return resolve({ status: 'ok', plate: detectedPlate, fit: detectedFit });
       } catch {
-        resolve(undefined);
+        resolve({ status: 'unknown', plate: 'light', fit: 'contain' });
       }
     };
-    probe.onerror = () => resolve(undefined);
-    probe.src = src;
+    img.onerror = () => resolve({ status: 'unknown', plate: 'light', fit: 'contain' });
+    img.src = src;
+  }).then((result) => {
+    probeCache.set(src, result);
+    probePending.delete(src);
+    return result;
   });
+
+  probePending.set(src, task);
+  return task;
+};
+
+const initialState = (
+  src: string,
+  variant: ChannelLogoProps['variant'],
+  fit: ChannelLogoProps['fit'],
+) => {
+  const cached = probeCache.get(src);
+  const fallbackPlate: Plate = variant === 'dark' ? 'dark' : 'light';
+  const fallbackFit: FitMode = fit && fit !== 'auto' ? fit : 'contain';
+
+  return {
+    plate: variant === 'auto' && cached?.status === 'ok' ? cached.plate : fallbackPlate,
+    resolvedFit: fit === 'auto' && cached?.status === 'ok' ? cached.fit : fallbackFit,
+    failed: !src || cached?.status === 'broken',
+  };
+};
 
 export const ChannelLogo: React.FC<ChannelLogoProps> = ({
   src,
   name,
   size = 'md',
   variant = 'auto',
+  fit = 'auto',
   className = '',
 }) => {
-  const defaultPlate: Plate = variant === 'light' ? 'light' : 'dark';
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [plate, setPlate] = useState<Plate>(defaultPlate);
   const imgRef = useRef<HTMLImageElement>(null);
-  const detectToken = useRef(0);
+  const token = useRef(0);
+  const [plate, setPlate] = useState<Plate>(() => initialState(src, variant, fit).plate);
+  const [resolvedFit, setResolvedFit] = useState<FitMode>(
+    () => initialState(src, variant, fit).resolvedFit,
+  );
+  const [failed, setFailed] = useState(() => initialState(src, variant, fit).failed);
+  const [loaded, setLoaded] = useState(false);
 
-  // A reused tile must reset when `src`/`variant` changes, and cached images can
-  // be `complete` before React attaches onLoad — cover both without a flash.
   useEffect(() => {
-    detectToken.current += 1;
-    setFailed(false);
-    setPlate(defaultPlate);
-    setLoaded(Boolean(imgRef.current?.complete));
-  }, [src, defaultPlate]);
+    token.current += 1;
+    const next = initialState(src, variant, fit);
+    setPlate(next.plate);
+    setResolvedFit(next.resolvedFit);
+    setFailed(next.failed);
+    const img = imgRef.current;
+    setLoaded(Boolean(img?.complete && img.naturalWidth > 0));
+  }, [src, variant, fit]);
 
   const handleLoad = () => {
     setLoaded(true);
     const img = imgRef.current;
-    // Tracking-pixel style placeholders are not logos — the monogram reads better.
     if (img && img.naturalWidth > 0 && img.naturalWidth < 16) {
+      probeCache.set(src, { status: 'broken', plate: 'light', fit: 'contain' });
       setFailed(true);
       return;
     }
-    if (variant !== 'auto') return;
-    const token = ++detectToken.current;
-    void detectPlate(src).then((result) => {
-      if (token !== detectToken.current) return;
-      if (result === null) setFailed(true);
-      else if (result) setPlate(result);
+    if (variant !== 'auto' && fit !== 'auto') return;
+
+    const mine = ++token.current;
+    void probe(src).then((result) => {
+      if (mine !== token.current) return;
+      if (result.status === 'broken') {
+        setFailed(true);
+      } else if (result.status === 'ok') {
+        if (variant === 'auto') setPlate(result.plate);
+        if (fit === 'auto') setResolvedFit(result.fit);
+      }
     });
   };
 
-  const fallbackStyle = useMemo(() => {
-    const pair: readonly [string, string] =
-      BRAND_GRADIENTS[hashName(name) % BRAND_GRADIENTS.length] ?? ['#1f2937', '#5b6b7f'];
-    const [from, to] = pair;
-    return { backgroundImage: `linear-gradient(145deg, ${from} 0%, ${to} 100%)` };
-  }, [name]);
-
+  const s = SIZES[size];
   const showImage = Boolean(src) && !failed;
-  const isDark = plate === 'dark';
-  const initials = getInitials(name);
+  const isLight = plate === 'light';
+  const isCover = resolvedFit === 'cover';
+  const hue = hashName(name) % 360;
 
   return (
     <div
       role="img"
       aria-label={name}
-      className={[
-        'relative flex shrink-0 select-none items-center justify-center overflow-hidden',
-        isDark ? 'ring-1 ring-white/10' : 'ring-1 ring-white/15',
-        'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out motion-safe:hover:scale-[1.03]',
-        SIZE_CLASSES[size],
-        className,
-      ].join(' ')}
-      style={showImage ? undefined : fallbackStyle}
+      title={name}
+      className={`relative flex shrink-0 select-none items-center justify-center overflow-hidden ${s.box} ${className}`}
+      style={{
+        background: showImage ? PLATE_BG[plate] : `hsl(${hue} 20% 30%)`,
+        boxShadow: showImage
+          ? isLight
+            ? 'inset 0 0 0 1px rgba(0,0,0,0.06)'
+            : 'inset 0 0 0 1px rgba(255,255,255,0.10)'
+          : 'inset 0 0 0 1px rgba(255,255,255,0.08)',
+      }}
     >
       {showImage ? (
-        <>
-          {/* Two plates crossfade, so a late detection result never snaps. */}
-          <span
-            aria-hidden="true"
-            className={`absolute inset-0 bg-white transition-opacity duration-300 ${
-              isDark ? 'opacity-0' : 'opacity-100'
-            }`}
-          />
-          <span
-            aria-hidden="true"
-            className={`absolute inset-0 transition-opacity duration-300 ${
-              isDark ? 'opacity-100' : 'opacity-0'
-            }`}
-            style={{ backgroundImage: DARK_PLATE }}
-          />
-          {!loaded && (
-            <span
-              aria-hidden="true"
-              className={`absolute inset-0 animate-pulse ${isDark ? 'bg-white/[0.06]' : 'bg-[#e2e8f0]'}`}
-            />
-          )}
-          <img
-            ref={imgRef}
-            src={src}
-            alt=""
-            title={name}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onLoad={handleLoad}
-            onError={() => setFailed(true)}
-            className={`relative h-full w-full object-contain transition-opacity duration-300 ease-out ${
-              loaded ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-          {/* Top gloss, hairline edge and floor shadow — reads as a physical tile. */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.07)_0%,rgba(255,255,255,0)_55%)]"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.06),inset_0_-10px_18px_-12px_rgba(15,23,42,0.18)]"
-          />
-        </>
+        <img
+          ref={imgRef}
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onLoad={handleLoad}
+          onError={() => setFailed(true)}
+          className={`h-full w-full ${
+            isCover ? 'object-cover p-0' : `object-contain ${s.containPad}`
+          } motion-safe:transition-opacity motion-safe:duration-200 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
       ) : (
-        <>
-          {/* Glass-style top light */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.28)_0%,rgba(255,255,255,0.06)_45%,rgba(0,0,0,0.08)_100%)]"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]"
-          />
-          <span
-            aria-hidden="true"
-            className="relative font-bold tracking-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.35)]"
-          >
-            {initials || 'TV'}
-          </span>
-        </>
+        <span
+          aria-hidden="true"
+          className={`font-semibold tracking-[0.01em] ${s.text}`}
+          style={{ color: `hsl(${hue} 32% 85%)` }}
+        >
+          {getInitials(name)}
+        </span>
       )}
     </div>
   );
