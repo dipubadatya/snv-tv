@@ -656,10 +656,13 @@ export function parseM3URaw(rawText, options = {}) {
       const nameMatch = line.match(/tvg-name="([^"]*)"/);
       const logoMatch = line.match(/tvg-logo="([^"]*)"/);
       const grpMatch = line.match(/group-title="([^"]*)"/);
+      const chnoMatch = line.match(/(?:tvg-chno|channel-number|tvg-num|chno)=(?:"([^"]*)"|'([^']*)'|(\d+))/i);
       const uaAttrMatch = line.match(/http-user-agent="([^"]*)"/);
       const refAttrMatch = line.match(/http-referr?er="([^"]*)"/);
       const commaIdx = line.lastIndexOf(',');
       const rawTitle = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : (nameMatch?.[1] || 'Unknown Channel');
+      const rawChnoStr = (chnoMatch?.[1] || chnoMatch?.[2] || chnoMatch?.[3] || '').trim();
+      const parsedChno = /^\d+$/.test(rawChnoStr) ? parseInt(rawChnoStr, 10) : 0;
 
       cur = {
         id: idMatch?.[1] || String(channels.length + 1),
@@ -667,6 +670,7 @@ export function parseM3URaw(rawText, options = {}) {
         tvgName: nameMatch?.[1] || rawTitle,
         logo: logoMatch?.[1] || '',
         rawGroup: grpMatch?.[1] || '',
+        parsedChno: parsedChno > 0 ? parsedChno : 0,
         kodiprop: {},
         userAgent: uaAttrMatch?.[1] || '',
         referrer: refAttrMatch?.[1] || '',
@@ -762,9 +766,12 @@ export function parseM3URaw(rawText, options = {}) {
         PRIORITY_MAP.get(cur.id) || getPriorityByName(name) || (isHD ? 45 : 30);
 
       if (!isTest && !isRawTsStream && languageAllowed) {
+        const masterFallbackNo = channels.length + 1;
+        const resolvedChNo = cur.parsedChno > 0 ? cur.parsedChno : masterFallbackNo;
         channels.push({
           id: cur.id,
-          channelNo: Number(cur.id) || channels.length + 1,
+          channelNo: resolvedChNo,
+          channelNumber: cur.parsedChno > 0 ? cur.parsedChno : 0,
           name,
           logo: cur.logo,
           language,
@@ -842,6 +849,28 @@ export function mergeParsedPlaylists(parsedResults) {
     if (a.isHD !== b.isHD) return a.isHD ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
+
+  // Preserve exact M3U tvg-chno when present; assign unique 1-based master index fallback otherwise
+  const usedNumbers = new Set();
+  for (const ch of merged) {
+    if (Number.isInteger(ch.channelNumber) && ch.channelNumber > 0) {
+      usedNumbers.add(ch.channelNumber);
+    }
+  }
+  for (let i = 0; i < merged.length; i++) {
+    const ch = merged[i];
+    if (Number.isInteger(ch.channelNumber) && ch.channelNumber > 0) {
+      ch.channelNo = ch.channelNumber;
+    } else {
+      let candidate = i + 1;
+      while (usedNumbers.has(candidate)) {
+        candidate++;
+      }
+      usedNumbers.add(candidate);
+      ch.channelNumber = candidate;
+      ch.channelNo = candidate;
+    }
+  }
 
   const byLanguage = {};
   const byGenre = {};

@@ -185,6 +185,7 @@ export async function fetchAndParseClientFallback(
     name: string;
     logo: string;
     group: string;
+    parsedChno: number;
     kodiprop: Record<string, string>;
     userAgent: string;
     referrer: string;
@@ -201,8 +202,11 @@ export async function fetchAndParseClientFallback(
       const nameMatch = line.match(/tvg-name="([^"]*)"/);
       const logoMatch = line.match(/tvg-logo="([^"]*)"/);
       const grpMatch = line.match(/group-title="([^"]*)"/);
+      const chnoMatch = line.match(/(?:tvg-chno|channel-number|tvg-num|chno)=(?:"([^"]*)"|'([^']*)'|(\d+))/i);
       const commaIdx = line.lastIndexOf(',');
       const rawName = (commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : '') || nameMatch?.[1] || 'Channel';
+      const rawChnoStr = (chnoMatch?.[1] || chnoMatch?.[2] || chnoMatch?.[3] || '').trim();
+      const parsedChno = /^\d+$/.test(rawChnoStr) ? parseInt(rawChnoStr, 10) : 0;
 
       // Clean redundant Stalker prefixes
       const name = rawName.replace(/^(?:ODIA|ODITVA|HINDI)\s*\|\s*/i, '').trim();
@@ -212,6 +216,7 @@ export async function fetchAndParseClientFallback(
         name,
         logo: logoMatch?.[1] || '',
         group: grpMatch?.[1] || 'Entertainment',
+        parsedChno: parsedChno > 0 ? parsedChno : 0,
         kodiprop: {},
         userAgent: '',
         referrer: '',
@@ -305,7 +310,8 @@ export async function fetchAndParseClientFallback(
 
         channels.push({
           id: cur.id,
-          channelNo: Number(cur.id) || channels.length + 1,
+          channelNo: cur.parsedChno > 0 ? cur.parsedChno : channels.length + 1,
+          channelNumber: cur.parsedChno > 0 ? cur.parsedChno : 0,
           name: cur.name,
           logo: cur.logo,
           language,
@@ -329,6 +335,24 @@ export async function fetchAndParseClientFallback(
         });
       }
       cur = null;
+    }
+  }
+
+  // Preserve exact M3U tvg-chno; assign unique 1-based master index fallback otherwise
+  const usedNumbers = new Set<number>();
+  for (const ch of channels) {
+    if (ch.channelNumber > 0) usedNumbers.add(ch.channelNumber);
+  }
+  for (let i = 0; i < channels.length; i++) {
+    const ch = channels[i];
+    if (ch.channelNumber > 0) {
+      ch.channelNo = ch.channelNumber;
+    } else {
+      let candidate = i + 1;
+      while (usedNumbers.has(candidate)) candidate++;
+      usedNumbers.add(candidate);
+      ch.channelNumber = candidate;
+      ch.channelNo = candidate;
     }
   }
 

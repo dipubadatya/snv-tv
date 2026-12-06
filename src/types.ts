@@ -1,6 +1,7 @@
 export interface Channel {
   id: string;
   channelNo: number;
+  channelNumber: number;
   name: string;
   logo: string;
   language: string;
