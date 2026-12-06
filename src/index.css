@@ -2,48 +2,283 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==========================================================================
+   Foundation
+   ========================================================================== */
+
 @layer base {
-  html,
-  body,
-  #root {
-    min-height: 100dvh;
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  :root {
+    color-scheme: dark;
+
+    --app-bg: #171817;
+    --app-bg-deep: #121312;
+
+    --surface-1: rgba(38, 39, 38, 0.92);
+    --surface-2: rgba(42, 43, 42, 0.96);
+    --surface-3: rgba(255, 255, 255, 0.07);
+
+    --border-soft: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.18);
+
+    --text-primary: #f7f7f5;
+    --text-secondary: rgba(247, 247, 245, 0.68);
+    --text-muted: rgba(247, 247, 245, 0.46);
+
+    --focus-ring: #ffffff;
+    --success: #82caa4;
+    --warning: #e0b077;
+
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 20px;
+
+    --motion-fast: 140ms;
+    --motion-normal: 200ms;
+    --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  html {
+    min-height: 100%;
     height: 100%;
-    background-color: #141312;
-    color: #f8fafc;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+    background: var(--app-bg);
+    text-size-adjust: 100%;
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100%;
+    margin: 0;
+    overflow-x: hidden;
+    background: var(--app-bg);
+    color: var(--text-primary);
+    font-family:
+      'Inter',
+      -apple-system,
+      BlinkMacSystemFont,
+      'SF Pro Text',
+      'Segoe UI',
+      system-ui,
+      sans-serif;
+    font-synthesis: none;
+    font-feature-settings: 'kern' 1, 'liga' 1;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    overflow-x: hidden;
+  }
+
+  #root {
+    min-height: 100dvh;
+    isolation: isolate;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button,
+  [role='button'] {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+
+  img,
+  video,
+  canvas,
+  svg {
+    display: block;
+    max-width: 100%;
   }
 
   ::selection {
     background: rgba(255, 255, 255, 0.24);
     color: #ffffff;
   }
+
+  /*
+   * A clear fallback focus style for controls that do not define one.
+   * Component-specific Tailwind focus rings can still override this.
+   */
+  :where(
+      button,
+      a,
+      input,
+      select,
+      textarea,
+      [role='button'],
+      [role='tab'],
+      [role='option'],
+      [tabindex]:not([tabindex='-1'])
+    ):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+
+  /* Unified Smart TV + Keyboard spatial focus indicator */
+  .remote-focused,
+  .remote-focused:focus,
+  .remote-focused:focus-visible {
+    outline: 2px solid #00ff88 !important;
+    outline-offset: 2px !important;
+    box-shadow:
+      0 0 0 3px rgba(0, 255, 136, 0.22),
+      0 0 18px rgba(0, 255, 136, 0.42) !important;
+    transform: scale(1.015);
+    position: relative;
+    z-index: 25;
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      box-shadow var(--motion-fast) ease,
+      outline-color var(--motion-fast) ease;
+  }
+
+  /* Active playing channel indicator kept distinct from remote focus */
+  .currently-playing {
+    border-color: rgba(0, 255, 136, 0.45) !important;
+    background: rgba(0, 255, 136, 0.09) !important;
+    box-shadow: inset 3px 0 0 #00ff88 !important;
+  }
 }
 
 /* ==========================================================================
-   Google TV Cinema Ambient Backdrop — Warm Charcoal + Soft Teal & Amber Wash
+   App Background
+   Quiet cinema colour without decorative glow blobs
    ========================================================================== */
+
 .tv-ambient-bg {
-  background-color: #141312;
+  min-height: 100dvh;
+  background-color: var(--app-bg);
   background-image:
-    /* Top-left subtle ocean-teal glow */
-    radial-gradient(ellipse 65% 55% at 15% 18%, rgba(28, 78, 86, 0.34) 0%, rgba(20, 52, 58, 0.14) 48%, transparent 78%),
-    /* Top-right warm cinema amber/ochre glow */
-    radial-gradient(ellipse 68% 58% at 86% 24%, rgba(120, 74, 34, 0.28) 0%, rgba(76, 48, 24, 0.12) 48%, transparent 78%),
-    /* Soft neutral charcoal center falloff */
-    radial-gradient(ellipse 85% 75% at 50% 50%, rgba(28, 27, 26, 0.55) 0%, rgba(18, 17, 16, 0.94) 100%);
-  background-attachment: fixed;
+    radial-gradient(
+      ellipse 72% 56% at 10% 5%,
+      rgba(52, 91, 94, 0.17) 0%,
+      transparent 66%
+    ),
+    radial-gradient(
+      ellipse 68% 50% at 92% 8%,
+      rgba(122, 84, 49, 0.14) 0%,
+      transparent 68%
+    ),
+    linear-gradient(
+      180deg,
+      #1b1c1b 0%,
+      var(--app-bg) 44%,
+      var(--app-bg-deep) 100%
+    );
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/*
+ * Fixed backgrounds can stutter on mobile browsers.
+ * Use them only where a mouse or trackpad is likely available.
+ */
+@media (hover: hover) and (pointer: fine) {
+  .tv-ambient-bg {
+    background-attachment: fixed;
+  }
 }
 
 /* ==========================================================================
-   Minimalist Glass Scrollbars
+   Surfaces
+   Existing class names remain compatible
    ========================================================================== */
+
+.glass-surface,
+.glass-panel,
+.glass-dock {
+  border: 1px solid var(--border-soft);
+  color: var(--text-primary);
+}
+
+/* Cards and side panels */
+.glass-surface {
+  background: var(--surface-1);
+  border-radius: var(--radius-md);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 14px 32px -22px rgba(0, 0, 0, 0.72);
+}
+
+/* Dialogs and important floating panels */
+.glass-panel {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.05) inset,
+    0 28px 72px -28px rgba(0, 0, 0, 0.82);
+}
+
+/* Navigation and compact control groups */
+.glass-dock {
+  background: rgba(43, 44, 43, 0.92);
+  border-radius: 9999px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 12px 28px -20px rgba(0, 0, 0, 0.72);
+}
+
+/*
+ * Moderate blur on larger screens only.
+ * Mobile gets a nearly opaque surface for better performance and readability.
+ */
+@media (min-width: 768px) {
+  @supports (
+    (backdrop-filter: blur(1px)) or
+      (-webkit-backdrop-filter: blur(1px))
+  ) {
+    .glass-surface {
+      background: rgba(38, 39, 38, 0.82);
+      backdrop-filter: blur(18px) saturate(112%);
+      -webkit-backdrop-filter: blur(18px) saturate(112%);
+    }
+
+    .glass-panel {
+      background: rgba(42, 43, 42, 0.88);
+      backdrop-filter: blur(22px) saturate(112%);
+      -webkit-backdrop-filter: blur(22px) saturate(112%);
+    }
+
+    .glass-dock {
+      background: rgba(43, 44, 43, 0.82);
+      backdrop-filter: blur(16px) saturate(108%);
+      -webkit-backdrop-filter: blur(16px) saturate(108%);
+    }
+  }
+}
+
+/* ==========================================================================
+   Scrollbars
+   Visible on desktop and TV, unobtrusive on touch devices
+   ========================================================================== */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -51,16 +286,16 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  min-height: 40px;
+  border: 2px solid transparent;
   border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.2);
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.32);
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+  background: rgba(255, 255, 255, 0.38);
+  background-clip: padding-box;
 }
 
 .no-scrollbar {
@@ -68,95 +303,274 @@
   scrollbar-width: none;
 }
 
-/* ==========================================================================
-   Warm Frosted Acrylic Surfaces (Google TV / Spatial Cinema Glass)
-   ========================================================================== */
-.glass-surface {
-  background: rgba(34, 33, 32, 0.62);
-  backdrop-filter: blur(36px) saturate(135%);
-  -webkit-backdrop-filter: blur(36px) saturate(135%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 14px 36px -10px rgba(0, 0, 0, 0.55);
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-.glass-panel {
-  background: rgba(36, 35, 34, 0.78);
-  backdrop-filter: blur(44px) saturate(145%);
-  -webkit-backdrop-filter: blur(44px) saturate(145%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 28px 72px -16px rgba(0, 0, 0, 0.68);
-}
-
-.glass-dock {
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(32px) saturate(130%);
-  -webkit-backdrop-filter: blur(32px) saturate(130%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 10px 28px -6px rgba(0, 0, 0, 0.45);
+/* Touch devices do not need a persistent scrollbar. */
+@media (hover: none) and (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
 }
 
 /* ==========================================================================
-   Mobile Landscape Player Sizing
+   Mobile Player
    ========================================================================== */
+
+.mobile-sticky-player {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+.mobile-player-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #090a09;
+}
+
+/*
+ * Landscape phones use the available height without creating
+ * a second scroll area inside the page.
+ */
 @media (max-height: 520px) and (orientation: landscape) {
+  .mobile-sticky-player {
+    position: static !important;
+  }
+
   .mobile-player-frame {
     height: calc(100dvh - 52px) !important;
     max-height: calc(100dvh - 52px) !important;
     aspect-ratio: auto !important;
   }
+}
 
-  .mobile-sticky-player {
-    position: static !important;
+/* ==========================================================================
+   Media Slider
+   36px interaction area with a calm 5px visual track
+   ========================================================================== */
+
+input[type='range'].tv-slider {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+input[type='range'].tv-slider:focus {
+  outline: none;
+}
+
+/* WebKit track */
+input[type='range'].tv-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.24);
+  transition:
+    background-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+/* WebKit thumb */
+input[type='range'].tv-slider::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -6.5px;
+  border: 0;
+  border-radius: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: #ffffff;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) ease;
+}
+
+/* Firefox track */
+input[type='range'].tv-slider::-moz-range-track {
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Firefox progress */
+input[type='range'].tv-slider::-moz-range-progress {
+  height: 5px;
+  border-radius: 9999px;
+  background: #ffffff;
+}
+
+/* Firefox thumb */
+input[type='range'].tv-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) ease;
+}
+
+/* Pointer hover only, never on touch */
+@media (hover: hover) and (pointer: fine) {
+  input[type='range'].tv-slider:hover::-webkit-slider-runnable-track {
+    background: rgba(255, 255, 255, 0.34);
+  }
+
+  input[type='range'].tv-slider:hover::-webkit-slider-thumb,
+  input[type='range'].tv-slider:hover::-moz-range-thumb {
+    transform: scale(1.1);
+  }
+}
+
+/* Keyboard and TV remote focus */
+input[type='range'].tv-slider:focus-visible::-webkit-slider-runnable-track {
+  box-shadow:
+    0 0 0 2px var(--app-bg),
+    0 0 0 4px rgba(255, 255, 255, 0.88);
+}
+
+input[type='range'].tv-slider:focus-visible::-moz-range-track {
+  box-shadow:
+    0 0 0 2px var(--app-bg),
+    0 0 0 4px rgba(255, 255, 255, 0.88);
+}
+
+input[type='range'].tv-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* ==========================================================================
+   Accessible State Helpers
+   ========================================================================== */
+
+.tv-status-online {
+  color: var(--success);
+}
+
+.tv-status-warning {
+  color: var(--warning);
+}
+
+.tv-secondary-text {
+  color: var(--text-secondary);
+}
+
+.tv-muted-text {
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Small Screens
+   ========================================================================== */
+
+@media (max-width: 639px) {
+  :root {
+    --radius-md: 12px;
+    --radius-lg: 18px;
+  }
+
+  .glass-surface,
+  .glass-panel,
+  .glass-dock {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .glass-surface {
+    background: rgba(35, 36, 35, 0.97);
+  }
+
+  .glass-panel {
+    background: rgba(39, 40, 39, 0.99);
+  }
+
+  .glass-dock {
+    background: rgba(42, 43, 42, 0.98);
   }
 }
 
 /* ==========================================================================
-   Tactile Media Range Slider
+   Reduced Motion
    ========================================================================== */
-input[type='range'].tv-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: rgba(255, 255, 255, 0.22);
-  height: 4px;
-  border-radius: 9999px;
-  outline: none;
-  transition: height 0.15s ease, background 0.15s ease;
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
-input[type='range'].tv-slider:hover {
-  height: 5px;
-  background: rgba(255, 255, 255, 0.34);
+/* ==========================================================================
+   High Contrast
+   ========================================================================== */
+
+@media (prefers-contrast: more) {
+  :root {
+    --border-soft: rgba(255, 255, 255, 0.26);
+    --border-strong: rgba(255, 255, 255, 0.46);
+    --text-secondary: rgba(255, 255, 255, 0.82);
+    --text-muted: rgba(255, 255, 255, 0.68);
+  }
+
+  .glass-surface,
+  .glass-panel,
+  .glass-dock {
+    border-color: var(--border-strong);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.52);
+  }
 }
 
-input[type='range'].tv-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 13px;
-  height: 13px;
-  border-radius: 9999px;
-  background: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.25);
-  cursor: pointer;
-  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
-}
+@media (forced-colors: active) {
+  .glass-surface,
+  .glass-panel,
+  .glass-dock {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    forced-color-adjust: auto;
+  }
 
-input[type='range'].tv-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
-}
-
-input[type='range'].tv-slider::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border: none;
-  border-radius: 9999px;
-  background: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.25);
-  cursor: pointer;
-  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  :where(
+      button,
+      a,
+      input,
+      select,
+      textarea,
+      [role='button'],
+      [role='tab'],
+      [role='option'],
+      [tabindex]:not([tabindex='-1'])
+    ):focus-visible {
+    outline: 3px solid Highlight;
+  }
 }
