@@ -1,18 +1,15 @@
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Server,
   RefreshCw,
-  BellRing,
+  Bell,
   Trash2,
   Keyboard,
   Play,
-  Activity,
-  Tv,
-  CalendarClock,
-  KeyRound,
-  Layers,
+  Gauge,
+  Check,
 } from 'lucide-react';
 import { EpgStatus, PlaylistSourceId, PlaylistSourceInfo, Reminder } from '../types';
 import { formatTimeIST, formatTokenCountdown } from '../utils/time';
@@ -34,111 +31,115 @@ interface SettingsModalProps {
   nowMs: number;
 }
 
-type SectionId = 'status' | 'servers' | 'reminders' | 'shortcuts';
+type SectionId = 'status' | 'sources' | 'reminders' | 'shortcuts';
 
-const EXIT_MS = 280;
-const SPRING_EASE = 'motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]';
+const EXIT_MS = 220;
+
+/* One neutral surface family. No accent colour except state. */
+const SURFACE = '#1D2025';
+const SURFACE_SUNK = '#191C20';
+const OK = '#7FC8A0';
+const BAD = '#E0A070';
+
+const FOCUS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1D2025]';
 
 const SHORTCUTS: { keys: string[]; label: string }[] = [
-  { keys: ['Space', 'K'], label: 'Play or pause' },
-  { keys: ['M'], label: 'Mute audio' },
-  { keys: ['F'], label: 'Fullscreen' },
-  { keys: ['↑', '↓'], label: 'Switch channel' },
-  { keys: ['/'], label: 'Search' },
-  { keys: ['G'], label: 'TV Guide' },
-  { keys: ['Esc'], label: 'Close window' },
+  { keys: ['OK'], label: 'Play or pause' },
+  { keys: ['M'], label: 'Mute sound' },
+  { keys: ['F'], label: 'Full screen' },
+  { keys: ['▲', '▼'], label: 'Previous or next channel' },
+  { keys: ['/'], label: 'Search channels' },
+  { keys: ['G'], label: 'Open TV guide' },
+  { keys: ['Back'], label: 'Close this window' },
 ];
 
 const HINTS: Record<SectionId, string> = {
-  status: 'Live diagnostics update automatically while open.',
-  servers: 'Selecting a server reloads your channel lineup.',
-  reminders: 'Select Play to jump straight to any scheduled broadcast.',
-  shortcuts: 'Keyboard controls available during playback.',
+  status: 'Updates on its own while this window is open.',
+  sources: 'Pick where your channel list comes from.',
+  reminders: 'Shows you asked to be reminded about.',
+  shortcuts: 'Buttons that work while a channel is playing.',
 };
 
 function formatStartsIn(start: number, nowMs: number): string {
   const diff = start - nowMs;
   if (diff <= 0) return 'On now';
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Starts in <1m';
-  if (mins < 60) return `Starts in ${mins}m`;
+  if (mins < 1) return 'Starts in under a minute';
+  if (mins < 60) return `Starts in ${mins} min`;
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
-  if (hours < 24) return remMins ? `Starts in ${hours}h ${remMins}m` : `Starts in ${hours}h`;
+  if (hours < 24) return remMins ? `Starts in ${hours} hr ${remMins} min` : `Starts in ${hours} hr`;
   const days = Math.floor(hours / 24);
   return `Starts in ${days}d ${hours % 24}h`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Spatial Glass Building Blocks                                       */
-/* ------------------------------------------------------------------ */
+/* A single fade. That is the whole animation vocabulary. */
+const Motion: React.FC = () => (
+  <style>{`
+@keyframes stvFade { from { opacity: 0 } to { opacity: 1 } }
+.stv-fade { animation: stvFade .18s ease-out both }
+@media (prefers-reduced-motion: reduce) { .stv-fade { animation: none !important } }
+`}</style>
+);
+
+/* --- primitives --- */
 
 const Kbd: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <kbd className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-lg border border-white/[0.18] bg-white/[0.1] px-2 font-sans text-[10.5px] font-medium text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+  <kbd className="inline-flex h-7 min-w-[28px] items-center justify-center rounded-md border border-white/10 bg-white/[0.06] px-2 font-sans text-[12px] font-medium text-white/80">
     {children}
   </kbd>
 );
 
-const GlassGroup: React.FC<{
-  children: React.ReactNode;
-  role?: React.AriaRole;
-  label?: string;
-}> = ({ children, role, label }) => (
+const List: React.FC<{ children: React.ReactNode; role?: React.AriaRole; label?: string }> = ({
+  children,
+  role,
+  label,
+}) => (
   <div
     role={role}
     aria-label={label}
-    className="divide-y divide-white/[0.08] overflow-hidden rounded-2xl border border-white/[0.14] bg-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-xl"
+    className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08]"
+    style={{ background: SURFACE_SUNK }}
   >
     {children}
   </div>
 );
 
-const SectionHeader: React.FC<{ title: string; desc: string }> = ({ title, desc }) => (
-  <div className="mb-4">
-    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-white/95">{title}</h3>
-    <p className="mt-0.5 text-[12px] text-white/55">{desc}</p>
+const GroupTitle: React.FC<{ title: string; desc: string }> = ({ title, desc }) => (
+  <div className="mb-3">
+    <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-white sm:text-[19px]">
+      {title}
+    </h3>
+    <p className="mt-0.5 text-[13px] leading-snug text-white/50">{desc}</p>
   </div>
 );
 
-const IconBadge: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.14] bg-white/[0.08] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
-    {children}
-  </span>
-);
-
-const StatusRow: React.FC<{
-  icon: React.ReactNode;
+const Row: React.FC<{
   label: string;
-  value: string;
-  warn?: boolean;
-}> = ({ icon, label, value, warn }) => (
-  <div className="flex items-center gap-3.5 px-4 py-3.5">
-    <IconBadge>{icon}</IconBadge>
-    <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-white/90">{label}</span>
-    <span
-      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-[0.03em] tabular-nums ${
-        warn
-          ? 'border-amber-300/25 bg-amber-400/15 text-amber-200'
-          : 'border-white/[0.12] bg-white/[0.08] text-white/80'
-      }`}
-    >
-      {value}
-    </span>
+  sub?: string;
+  value?: React.ReactNode;
+}> = ({ label, sub, value }) => (
+  <div className="flex min-h-[56px] items-center gap-4 px-4 py-3">
+    <div className="min-w-0 flex-1">
+      <p className="truncate text-[15px] font-medium text-white/90">{label}</p>
+      {sub && <p className="mt-0.5 truncate text-[13px] text-white/45">{sub}</p>}
+    </div>
+    {value && (
+      <div className="shrink-0 text-[15px] font-medium tabular-nums text-white/70">{value}</div>
+    )}
   </div>
 );
 
-const SpatialRadio: React.FC<{ checked: boolean }> = ({ checked }) => (
+const Dot: React.FC<{ ok: boolean }> = ({ ok }) => (
   <span
     aria-hidden="true"
-    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all duration-200 ${
-      checked
-        ? 'border-white bg-white shadow-[0_0_12px_rgba(255,255,255,0.5)]'
-        : 'border-white/30 bg-white/[0.05]'
-    }`}
-  >
-    {checked && <span className="h-2 w-2 rounded-full bg-[#12161F]" />}
-  </span>
+    className="inline-block h-[7px] w-[7px] shrink-0 rounded-full align-middle"
+    style={{ background: ok ? OK : BAD }}
+  />
 );
+
+/* --- component --- */
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -160,7 +161,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [entered, setEntered] = useState(false);
   const [section, setSection] = useState<SectionId>('status');
   const panelRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const exitTimer = useRef<number | null>(null);
+
+  const sections = useMemo(
+    () => [
+      { id: 'status' as SectionId, label: 'Status', icon: <Gauge className="h-[17px] w-[17px]" /> },
+      { id: 'sources' as SectionId, label: 'Channel source', icon: <Server className="h-[17px] w-[17px]" /> },
+      { id: 'reminders' as SectionId, label: 'Reminders', icon: <Bell className="h-[17px] w-[17px]" /> },
+      { id: 'shortcuts' as SectionId, label: 'Shortcuts', icon: <Keyboard className="h-[17px] w-[17px]" /> },
+    ],
+    [],
+  );
 
   useEffect(() => {
     if (open) {
@@ -196,10 +209,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!rendered) return undefined;
     const previous = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus({ preventScroll: true });
+    const t = window.setTimeout(() => tabRefs.current[0]?.focus({ preventScroll: true }), 50);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      window.clearTimeout(t);
       document.body.style.overflow = prevOverflow;
       previous?.focus?.({ preventScroll: true });
     };
@@ -207,65 +221,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const onBack = (e: Event) => {
+      e.preventDefault();
+      onClose();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('snv-tv-back', onBack);
+    return () => window.removeEventListener('snv-tv-back', onBack);
   }, [open, onClose]);
+
+  /* D-pad / arrow keys across the tab list */
+  const onTabKeyDown = useCallback(
+    (e: React.KeyboardEvent, index: number) => {
+      const last = sections.length - 1;
+      const move = (next: number) => {
+        tabRefs.current[next]?.focus();
+        setSection(sections[next].id);
+      };
+      if (e.key === 'ArrowRight') {
+        const first = paneRef.current?.querySelector<HTMLElement>('button:not([disabled])');
+        if (first) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        move(index === last ? 0 : index + 1);
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        move(index === 0 ? last : index - 1);
+      }
+    },
+    [sections],
+  );
 
   if (!rendered) return null;
 
-  const totalWorkingSources = sources.filter((s) => s.ok).length;
-  const allServersOk = sources.length > 0 && totalWorkingSources === sources.length;
+  const workingSources = sources.filter((s) => s.ok).length;
+  const allOk = sources.length > 0 && workingSources === sources.length;
   const shows = epgStatus?.totalProgrammes?.toLocaleString() ?? '0';
   const epgChannels = epgStatus?.totalChannelsWithEpg ?? 0;
 
-  const sections: { id: SectionId; label: string; icon: React.ReactNode }[] = [
-    { id: 'status', label: 'Status', icon: <Activity className="h-4 w-4" /> },
-    { id: 'servers', label: 'Servers', icon: <Server className="h-4 w-4" /> },
-    { id: 'reminders', label: 'Reminders', icon: <BellRing className="h-4 w-4" /> },
-    { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard className="h-4 w-4" /> },
-  ];
-
-  const renderTabBadge = (id: SectionId, active: boolean) => {
-    if (id === 'servers') {
-      return (
-        <span
-          aria-hidden="true"
-          className={`ml-auto h-2 w-2 shrink-0 rounded-full ${
-            allServersOk
-              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-              : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]'
-          }`}
-        />
-      );
-    }
-    if (id === 'reminders' && reminders.length > 0) {
-      return (
-        <span
-          className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
-            active ? 'bg-black/15 text-[#0E131B]' : 'bg-white/[0.12] text-white/80'
-          }`}
-        >
-          {reminders.length}
-        </span>
-      );
-    }
-    return null;
-  };
-
-  const renderServerRow = (opts: {
+  const renderSourceRow = (opts: {
     key: string;
     selected: boolean;
-    tile: React.ReactNode;
     name: string;
-    tag: string;
-    status: string;
+    sub: string;
     ok: boolean;
     onSelect: () => void;
   }) => {
-    const { key, selected, tile, name, tag, status, ok, onSelect } = opts;
+    const { key, selected, name, sub, ok, onSelect } = opts;
     return (
       <button
         key={key}
@@ -273,276 +280,218 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         role="radio"
         aria-checked={selected}
         onClick={onSelect}
-        className={`relative flex w-full cursor-pointer items-center gap-3.5 px-4 py-3.5 text-left transition-all duration-150 focus-visible:bg-white/[0.1] focus-visible:outline-none ${
-          selected ? 'bg-white/[0.13]' : 'hover:bg-white/[0.07]'
-        }`}
+        className={`flex min-h-[64px] w-full items-center gap-4 px-4 py-3 text-left transition-colors duration-150 hover:bg-white/[0.04] ${FOCUS} focus-visible:ring-offset-[#191C20]`}
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.16] bg-white/[0.09] text-[10.5px] font-bold tracking-wide text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
-          {tile}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="truncate text-[13.5px] font-semibold text-white">{name}</span>
-            <span className="shrink-0 rounded-full border border-white/[0.12] bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-white/70">
-              {tag}
-            </span>
-          </span>
-          <span
-            className={`mt-0.5 block truncate text-[11.5px] tabular-nums ${
-              ok ? 'text-white/55' : 'text-amber-200/90'
-            }`}
-          >
-            {status}
-          </span>
-        </span>
-        <span className="flex shrink-0 items-center gap-3">
-          <span
-            className={`hidden items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] sm:flex ${
-              ok ? 'text-emerald-300' : 'text-amber-200'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                ok
-                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                  : 'bg-amber-400'
-              }`}
-            />
-            {ok ? 'Online' : 'Offline'}
-          </span>
-          <SpatialRadio checked={selected} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[15px] font-medium text-white/90">{name}</p>
+          <p className="mt-1 flex items-center gap-2 truncate text-[13px] text-white/45">
+            <Dot ok={ok} />
+            <span className="truncate">{sub}</span>
+          </p>
+        </div>
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+          {selected && <Check className="h-[18px] w-[18px] text-white" strokeWidth={2.5} />}
         </span>
       </button>
     );
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
-      {/* Soft Spatial Backdrop Scrim */}
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
+      <Motion />
+
+      {/* Scrim */}
       <div
         aria-hidden="true"
         onClick={onClose}
-        className={`absolute inset-0 bg-[#0B1018]/45 backdrop-blur-md motion-safe:transition-opacity motion-safe:duration-300 ${
-          entered ? 'opacity-100' : 'opacity-0'
-        }`}
+        className={`absolute inset-0 bg-black/55 motion-safe:transition-opacity motion-safe:duration-200 ${entered ? 'opacity-100' : 'opacity-0'
+          }`}
       />
 
-      {/* Luminous Frosted Spatial Window (2026 visionOS Split-Pane Aesthetic) */}
+      {/* Sheet on phones, dialog on everything bigger */}
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
+        data-nav-trap="true"
         tabIndex={-1}
-        className={`relative flex max-h-[86dvh] w-full max-w-[840px] flex-col overflow-hidden rounded-[28px] border border-white/[0.22] bg-[#1E242E]/72 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_32px_90px_-16px_rgba(0,0,0,0.65)] backdrop-blur-3xl outline-none motion-safe:transition-all motion-safe:duration-300 ${SPRING_EASE} ${
-          entered ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-4 scale-[0.97] opacity-0'
-        }`}
+        className={`relative flex max-h-[90dvh] w-full max-w-[860px] flex-col overflow-hidden rounded-t-2xl border border-white/[0.09] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.6)] outline-none motion-safe:transition-all motion-safe:duration-200 motion-safe:ease-out sm:max-h-[86dvh] sm:rounded-2xl ${entered ? 'translate-y-0 opacity-100 sm:scale-100' : 'translate-y-6 opacity-0 sm:translate-y-0 sm:scale-[0.99]'
+          }`}
+        style={{ background: SURFACE }}
       >
-        {/* Warm Ambient Lounge Glow (Relaxing, non-harsh luminance in bottom-left) */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -left-20 h-80 w-80 rounded-full bg-amber-300/[0.14] blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-10 h-72 w-72 rounded-full bg-sky-300/[0.08] blur-3xl"
-        />
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/[0.07] px-4 py-3.5 sm:px-6 sm:py-4">
+          <h2
+            id="settings-title"
+            className="text-[18px] font-semibold tracking-[-0.01em] text-white sm:text-[20px]"
+          >
+            Settings
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className={`-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white ${FOCUS}`}
+          >
+            <X className="h-[18px] w-[18px]" />
+          </button>
+        </div>
 
-        {/* Split-Pane Layout */}
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col sm:flex-row">
-          {/* LEFT TRANSLUCENT SIDEBAR RAIL */}
-          <aside className="flex shrink-0 flex-col border-b border-white/[0.1] bg-white/[0.03] sm:w-60 sm:border-b-0 sm:border-r sm:border-white/[0.1]">
-            {/* Sidebar Title & Close Orb */}
-            <div className="flex items-start justify-between gap-2 px-5 pt-5 pb-3.5">
-              <div>
-                <h2
-                  id="settings-title"
-                  className="text-[18px] font-semibold tracking-[-0.02em] text-white"
-                >
-                  Settings
-                </h2>
-                <p className="mt-0.5 text-[11.5px] font-normal text-white/50">
-                  System &amp; Playback
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close settings"
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/[0.16] bg-white/[0.09] text-white/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-all duration-150 hover:bg-white/[0.18] hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            {/* Navigation Tabs */}
-            <nav
-              role="tablist"
-              aria-label="Settings sections"
-              className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pb-3 sm:flex-1 sm:flex-col sm:items-stretch sm:gap-1 sm:overflow-visible sm:px-3.5 sm:py-2"
-            >
-              {sections.map((s) => {
-                const active = section === s.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setSection(s.id)}
-                    className={`inline-flex h-10 shrink-0 cursor-pointer items-center gap-3 rounded-2xl px-3.5 text-[13.5px] tracking-[-0.01em] transition-all duration-150 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 ${
-                      active
-                        ? 'bg-white text-[#10141D] font-semibold shadow-[0_4px_16px_rgba(255,255,255,0.22)]'
-                        : 'text-white/75 font-medium hover:bg-white/[0.08] hover:text-white'
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          {/* Tabs: a scrollable strip on phones, a list on larger screens */}
+          <nav
+            role="tablist"
+            aria-label="Settings sections"
+            className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b border-white/[0.07] px-3 py-2 sm:w-[216px] sm:flex-col sm:gap-0.5 sm:overflow-visible sm:border-b-0 sm:border-r sm:px-3 sm:py-3"
+          >
+            {sections.map((s, i) => {
+              const active = section === s.id;
+              return (
+                <button
+                  key={s.id}
+                  ref={(el) => {
+                    tabRefs.current[i] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSection(s.id)}
+                  onKeyDown={(e) => onTabKeyDown(e, i)}
+                  className={`relative flex h-11 shrink-0 items-center gap-2.5 rounded-lg px-3 text-[14px] transition-colors duration-150 sm:h-12 sm:w-full sm:text-[15px] ${FOCUS} ${active
+                      ? 'bg-white/[0.09] font-semibold text-white'
+                      : 'font-medium text-white/55 hover:bg-white/[0.04] hover:text-white/85'
                     }`}
-                  >
-                    <span className={`shrink-0 ${active ? 'text-[#10141D]' : 'text-white/60'}`}>
-                      {s.icon}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1/2 hidden h-5 w-[3px] -translate-y-1/2 rounded-r bg-white sm:block"
+                    />
+                  )}
+                  <span className={active ? 'text-white' : 'text-white/45'}>{s.icon}</span>
+                  <span className="whitespace-nowrap">{s.label}</span>
+                  {s.id === 'reminders' && reminders.length > 0 && (
+                    <span className="ml-auto rounded-full bg-white/10 px-1.5 text-[12px] font-medium tabular-nums text-white/70">
+                      {reminders.length}
                     </span>
-                    <span>{s.label}</span>
-                    {renderTabBadge(s.id, active)}
-                  </button>
-                );
-              })}
-            </nav>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-            {/* Sidebar Sync Action Pill (Desktop) */}
-            <div className="hidden sm:block px-4 pb-4 pt-2">
-              <button
-                type="button"
-                onClick={onRefreshPlaylist}
-                disabled={refreshing}
-                className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/[0.15] bg-white/[0.08] px-3.5 text-[12.5px] font-medium text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-150 hover:bg-white/[0.14] hover:text-white active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                <span>{refreshing ? 'Syncing Guide…' : 'Sync Playlist & EPG'}</span>
-              </button>
-            </div>
-          </aside>
-
-          {/* RIGHT CONTENT PANE */}
+          {/* Panel body */}
           <div className="flex min-h-0 flex-1 flex-col">
-            {/* Mobile Sync Action Strip */}
-            <div className="flex sm:hidden items-center justify-between border-b border-white/[0.08] px-4 py-2.5">
-              <span className="text-[11px] text-white/50">Playlist &amp; Guide Sync</span>
-              <button
-                type="button"
-                onClick={onRefreshPlaylist}
-                disabled={refreshing}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.15] bg-white/[0.08] px-3 text-[11.5px] font-medium text-white/90"
-              >
-                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-                <span>{refreshing ? 'Syncing…' : 'Sync Now'}</span>
-              </button>
-            </div>
-
-            {/* Active Section Viewport */}
             <div
+              ref={paneRef}
               role="tabpanel"
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              key={section}
+              className="stv-fade min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {section === 'status' && (
                 <>
-                  <SectionHeader title="System Status" desc="Live stream & guide diagnostics" />
-                  <GlassGroup>
-                    <StatusRow
-                      icon={<Tv className="h-4 w-4" />}
-                      label="Available Channels"
-                      value={`${totalChannels.toLocaleString()} ${totalChannels === 1 ? 'Channel' : 'Channels'}`}
+                  <GroupTitle title="Status" desc="How your player is doing right now." />
+                  <List>
+                    <Row
+                      label="Channels loaded"
+                      sub="From the source you are using"
+                      value={totalChannels.toLocaleString()}
                     />
-                    <StatusRow
-                      icon={<CalendarClock className="h-4 w-4" />}
-                      label="Program Guide"
-                      value={`${shows} Shows · ${epgChannels} Ch`}
+                    <Row
+                      label="TV guide"
+                      sub={`${epgChannels} channels have programme info`}
+                      value={`${shows} shows`}
                     />
-                    <StatusRow
-                      icon={<KeyRound className="h-4 w-4" />}
-                      label="Session Token"
+                    <Row
+                      label="Login expires in"
+                      sub="Renews by itself, nothing to do"
                       value={formatTokenCountdown(tokenExpiry, nowMs)}
                     />
-                    <StatusRow
-                      icon={<Server className="h-4 w-4" />}
-                      label="Active Servers"
-                      value={`${totalWorkingSources} of ${sources.length} Online`}
-                      warn={!allServersOk}
+                    <Row
+                      label="Sources working"
+                      sub={allOk ? 'All sources are reachable' : 'One or more sources are down'}
+                      value={
+                        <span className="flex items-center gap-2">
+                          <Dot ok={allOk} />
+                          {workingSources} of {sources.length}
+                        </span>
+                      }
                     />
-                  </GlassGroup>
+                  </List>
                 </>
               )}
 
-              {section === 'servers' && (
+              {section === 'sources' && (
                 <>
-                  <SectionHeader
-                    title="Playlist Servers"
-                    desc={`${totalWorkingSources} of ${sources.length} servers reachable · tap to switch`}
+                  <GroupTitle
+                    title="Channel source"
+                    desc="Choose which server your channel list loads from."
                   />
-                  <GlassGroup role="radiogroup" label="Live servers">
+                  <List role="radiogroup" label="Channel sources">
                     {sources.map((src) =>
-                      renderServerRow({
+                      renderSourceRow({
                         key: src.id,
                         selected: activeSourceId === src.id,
-                        tile: src.label === 'Free TV' ? 'FREE' : src.label,
                         name: src.name,
-                        tag: src.subtitle,
-                        status: src.ok
-                          ? src.count > 0
-                            ? `${src.count.toLocaleString()} channels`
-                            : 'Ready to stream'
-                          : src.error || 'Offline right now',
                         ok: src.ok,
+                        sub: src.ok
+                          ? src.count > 0
+                            ? `Working · ${src.count.toLocaleString()} channels`
+                            : 'Working · ready to play'
+                          : src.error || 'Not reachable right now',
                         onSelect: () => onSelectSource(src.id as PlaylistSourceId),
                       }),
                     )}
-                    {renderServerRow({
+                    {renderSourceRow({
                       key: 'all',
                       selected: activeSourceId === 'all',
-                      tile: <Layers className="h-4 w-4" />,
-                      name: 'All Servers',
-                      tag: 'Combined',
-                      status: 'Unified playlist across all working servers',
+                      name: 'All sources together',
                       ok: sources.some((s) => s.ok),
+                      sub: 'Every working server in one channel list',
                       onSelect: () => onSelectSource('all'),
                     })}
-                  </GlassGroup>
+                  </List>
+                  <p className="mt-3 px-1 text-[13px] leading-relaxed text-white/40">
+                    Switching a source reloads your channels. Your reminders stay saved.
+                  </p>
                 </>
               )}
 
               {section === 'reminders' && (
                 <>
-                  <SectionHeader
-                    title="Program Reminders"
+                  <GroupTitle
+                    title="Reminders"
                     desc={
                       reminders.length > 0
-                        ? `${reminders.length} scheduled alert${reminders.length === 1 ? '' : 's'}`
-                        : 'Get notified before your favorite shows begin'
+                        ? 'Shows you will be alerted about before they start.'
+                        : 'You have not set any reminders yet.'
                     }
                   />
                   {reminders.length === 0 ? (
-                    <div className="rounded-2xl border border-white/[0.12] bg-white/[0.04] px-5 py-10 text-center backdrop-blur-xl">
-                      <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] text-white/60">
-                        <BellRing className="h-5 w-5" />
-                      </div>
-                      <p className="text-[13.5px] font-medium text-white/90">No reminders set</p>
-                      <p className="mt-1 text-[12px] text-white/50">
-                        Browse the TV Guide and tap{' '}
-                        <span className="font-medium text-white/80">Remind</span> on any upcoming show.
+                    <div
+                      className="rounded-xl border border-white/[0.08] px-5 py-10 text-center"
+                      style={{ background: SURFACE_SUNK }}
+                    >
+                      <Bell className="mx-auto mb-3 h-6 w-6 text-white/30" />
+                      <p className="text-[15px] font-medium text-white/85">Nothing scheduled</p>
+                      <p className="mx-auto mt-1.5 max-w-[300px] text-[13px] leading-relaxed text-white/45">
+                        Open the TV guide, pick a show that has not started, and tap Remind me.
                       </p>
                     </div>
                   ) : (
-                    <GlassGroup>
+                    <List>
                       {reminders.map((r) => (
-                        <div key={r.id} className="flex items-center gap-3.5 px-4 py-3.5">
-                          <span className="min-w-0 flex-1">
-                            <p className="truncate text-[13.5px] font-semibold text-white">
+                        <div key={r.id} className="flex min-h-[64px] items-center gap-3 px-4 py-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[15px] font-medium text-white/90">
                               {r.title}
                             </p>
-                            <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-white/55">
+                            <p className="mt-0.5 truncate text-[13px] text-white/45">
                               {r.channelName} · {formatTimeIST(r.start)} ·{' '}
-                              <span className="font-medium text-amber-200">
-                                {formatStartsIn(r.start, nowMs)}
-                              </span>
+                              {formatStartsIn(r.start, nowMs)}
                             </p>
-                          </span>
+                          </div>
                           <button
                             type="button"
                             onClick={() => {
@@ -550,37 +499,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onClose();
                             }}
                             aria-label={`Watch ${r.channelName} now`}
-                            title="Watch channel"
-                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/[0.16] bg-white/[0.1] text-white transition-all duration-150 hover:bg-white hover:text-[#10141D] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                            title="Watch this channel"
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/12 text-white/85 transition-colors duration-150 hover:bg-white hover:text-[#1D2025] ${FOCUS} focus-visible:ring-offset-[#191C20]`}
                           >
-                            <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                            <Play className="ml-0.5 h-[15px] w-[15px] fill-current" />
                           </button>
                           <button
                             type="button"
                             onClick={() => onDeleteReminder(r.id)}
                             aria-label={`Remove reminder for ${r.title}`}
                             title="Remove reminder"
-                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/50 transition-colors duration-150 hover:bg-white/[0.12] hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/40 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white ${FOCUS} focus-visible:ring-offset-[#191C20]`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-[16px] w-[16px]" />
                           </button>
                         </div>
                       ))}
-                    </GlassGroup>
+                    </List>
                   )}
                 </>
               )}
 
               {section === 'shortcuts' && (
                 <>
-                  <SectionHeader title="Remote & Keyboard" desc="Quick controls during playback" />
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <GroupTitle title="Shortcuts" desc="Keys that work while a channel is playing." />
+                  <List>
                     {SHORTCUTS.map((s) => (
                       <div
                         key={s.label}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.12] bg-white/[0.06] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
+                        className="flex min-h-[52px] items-center justify-between gap-4 px-4 py-2.5"
                       >
-                        <span className="truncate text-[13px] font-medium text-white/85">
+                        <span className="truncate text-[15px] font-medium text-white/85">
                           {s.label}
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5">
@@ -590,18 +539,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </span>
                       </div>
                     ))}
-                  </div>
+                  </List>
                 </>
               )}
             </div>
 
-            {/* Subtle Spatial Hint Footer */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] bg-white/[0.02] px-5 py-3 text-[11.5px] text-white/50 sm:px-6">
-              <span className="truncate">{HINTS[section]}</span>
-              <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
-                <Kbd>Esc</Kbd>
-                <span>to close</span>
-              </span>
+            {/* One action bar, one place. Same on phone and TV. */}
+            <div
+              className="flex shrink-0 items-center gap-4 border-t border-white/[0.07] px-4 py-3 sm:px-6"
+              style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+            >
+              <p className="hidden min-w-0 flex-1 truncate text-[13px] text-white/40 sm:block">
+                {HINTS[section]}
+              </p>
+              <button
+                type="button"
+                onClick={onRefreshPlaylist}
+                disabled={refreshing}
+                className={`flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-white px-5 text-[14px] font-semibold text-[#1D2025] transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 sm:w-auto ${FOCUS}`}
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>{refreshing ? 'Refreshing…' : 'Refresh channels & guide'}</span>
+              </button>
             </div>
           </div>
         </div>

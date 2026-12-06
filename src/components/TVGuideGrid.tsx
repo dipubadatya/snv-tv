@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   CalendarClock,
@@ -42,10 +43,22 @@ const GUIDE_TABS = [
   { id: 'Music', type: 'genre', label: 'Music' },
   { id: 'Infotainment', type: 'genre', label: 'Infotainment' },
   { id: 'English', type: 'language', label: 'English' },
-  { id: 'favorites', type: 'favorites', label: 'Favorites' },
+  { id: 'favorites', type: 'favorites', label: 'Favourites' },
 ] as const;
 
 const PX_PER_MIN = 4.2;
+
+const SURFACE = '#1D2025';
+const SUNK = '#191C20';
+const OK = '#7FC8A0';
+
+const FOCUS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80';
+
+const progressPercent = (start: number, stop: number, now: number) => {
+  const total = Math.max(1, stop - start);
+  return Math.min(100, Math.max(0, ((now - start) / total) * 100));
+};
 
 export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
   allChannels,
@@ -65,13 +78,24 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
 
   const scrollerRef = useRef<HTMLDivElement>(null);
 
+  const modalRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!selectedDetail) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedDetail(null);
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const t = window.setTimeout(() => {
+      modalRef.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    }, 30);
+    const onBack = (e: Event) => {
+      e.preventDefault();
+      setSelectedDetail(null);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('snv-tv-back', onBack);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('snv-tv-back', onBack);
+      prevFocused?.focus?.({ preventScroll: true });
+    };
   }, [selectedDetail]);
 
   const { windowStart, windowEnd, timeSlots, totalWidthPx } = useMemo(() => {
@@ -131,7 +155,7 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
           setGuideMap(data.channels);
         }
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
@@ -170,23 +194,26 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
   const isReminded = (progId: string) => reminders.some((r) => r.id === progId);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-16 md:pb-0">
+    <div data-nav-zone="guide" className="flex-1 min-h-0 flex flex-col overflow-hidden pb-16 md:pb-0">
       {/* Category Strip & Jump to Now */}
-      <div className="shrink-0 px-3.5 sm:px-6 lg:px-10 py-2.5 sm:py-3 border-y border-white/[0.08] bg-white/[0.03] backdrop-blur-xl flex items-center justify-between gap-2.5">
+      <div
+        className="shrink-0 px-3.5 sm:px-6 lg:px-10 py-2.5 sm:py-3 border-y border-white/[0.08] flex items-center justify-between gap-2.5"
+        style={{ background: SURFACE }}
+      >
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
           <div className="hidden sm:flex items-center gap-2 mr-2 shrink-0 text-white/80">
             <CalendarClock className="w-4 h-4" />
-            <span className="text-xs font-semibold uppercase tracking-[0.12em]">TV Guide</span>
+            <span className="text-[13px] font-medium tracking-[-0.01em]">TV Guide</span>
           </div>
+
           {GUIDE_TABS.map((t) => (
             <button
               key={t.id}
               onClick={() => setActiveTab(t.id)}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-150 ${
-                activeTab === t.id
-                  ? 'bg-white text-[#080A0F] border-white'
-                  : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/65 hover:text-white border-white/10'
-              }`}
+              className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-medium border transition-colors duration-150 ${FOCUS} ${activeTab === t.id
+                  ? 'bg-white text-[#1D2025] border-white'
+                  : 'bg-white/[0.035] hover:bg-white/[0.07] text-white/65 hover:text-white border-white/10'
+                }`}
             >
               {t.label}
             </button>
@@ -195,7 +222,7 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
 
         <button
           onClick={scrollToNow}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white text-xs font-medium transition-colors"
+          className={`shrink-0 inline-flex h-9 items-center gap-1.5 px-3.5 rounded-full bg-white/[0.07] hover:bg-white hover:text-[#1D2025] border border-white/12 text-white text-[13px] font-semibold transition-colors duration-150 ${FOCUS}`}
         >
           <LocateFixed className="w-3.5 h-3.5" />
           Now
@@ -203,11 +230,11 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
       </div>
 
       {/* Horizontal Timeline Matrix */}
-      <div ref={scrollerRef} className="flex-1 overflow-auto relative">
+      <div ref={scrollerRef} className="flex-1 overflow-auto relative" style={{ background: SURFACE }}>
         {loading && Object.keys(guideMap).length === 0 ? (
-          <div className="h-full flex items-center justify-center gap-2 text-xs text-white/55">
+          <div className="h-full flex items-center justify-center gap-2 text-[14px] text-white/55">
             <Loader2 className="w-4 h-4 animate-spin text-white/75" />
-            Loading {activeTab} schedule...
+            Loading {activeTab} schedule…
           </div>
         ) : (
           <div
@@ -220,26 +247,34 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
             className="relative min-h-full"
           >
             {/* Sticky Time Ruler Header */}
-            <div className="sticky top-0 z-20 flex bg-[#0A0E17]/95 backdrop-blur-xl border-b border-white/10 h-11">
-              <div className="sticky left-0 z-30 w-[136px] sm:w-[220px] shrink-0 bg-[#0A0E17] border-r border-white/10 px-3 sm:px-4 flex items-center justify-between">
-                <span className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-white/50 tabular-nums truncate">
-                  CH ({sortedChannels.length})
+            <div
+              className="sticky top-0 z-20 flex border-b border-white/[0.08] h-11"
+              style={{ background: SURFACE }}
+            >
+              <div
+                className="sticky left-0 z-30 w-[136px] sm:w-[220px] shrink-0 border-r border-white/[0.08] px-3 sm:px-4 flex items-center justify-between"
+                style={{ background: SURFACE }}
+              >
+                <span className="text-[10px] sm:text-[11px] font-medium text-white/50 tabular-nums truncate">
+                  Channels ({sortedChannels.length})
                 </span>
-                <span className="text-[10px] text-white/45 font-medium">IST</span>
+                <span className="text-[10px] text-white/42 font-medium">IST</span>
               </div>
+
               <div className="relative flex-1 flex">
                 {timeSlots.map((slot) => (
                   <div
                     key={slot}
                     style={{ width: `${30 * PX_PER_MIN}px` }}
-                    className="shrink-0 border-r border-white/[0.06] px-2.5 flex items-center text-[11px] tabular-nums font-medium text-white/55"
+                    className="shrink-0 border-r border-white/[0.055] px-2.5 flex items-center text-[11px] tabular-nums font-medium text-white/50"
                   >
                     {formatHourMarkIST(slot)}
                   </div>
                 ))}
+
                 <div
                   style={{ left: `${nowOffsetPx}px` }}
-                  className="absolute top-2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-white text-[#080A0F] text-[9px] font-semibold tracking-wider z-20"
+                  className="absolute top-2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-white text-[#1D2025] text-[9px] font-bold tracking-[0.04em] z-20"
                 >
                   NOW
                 </div>
@@ -247,22 +282,52 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
             </div>
 
             {/* Live Vertical Time Marker */}
-            <div className="absolute top-11 bottom-0 w-px bg-white/60 z-10 pointer-events-none left-[calc(136px+var(--now-px))] sm:left-[calc(220px+var(--now-px))]" />
+            <div
+              className="absolute top-11 bottom-0 w-px z-10 pointer-events-none left-[calc(136px+var(--now-px))] sm:left-[calc(220px+var(--now-px))]"
+              style={{ background: 'rgba(255,255,255,0.62)' }}
+            />
 
             {/* Channel Rows */}
-            <div className="divide-y divide-white/[0.06]">
+            <div className="divide-y divide-white/[0.055]">
               {sortedChannels.map((ch) => {
                 const progs = guideMap[ch.id] || [];
+                const liveProg = progs.find((p) => p.start <= nowMs && p.stop > nowMs) || null;
+                const hasLive = Boolean(liveProg);
+                const displayNo = ch.channelNumber ?? ch.channelNo;
+
                 return (
-                  <div key={ch.id} className="flex h-[66px] hover:bg-white/[0.02]">
+                  <div
+                    key={ch.id}
+                    className={`flex h-[68px] transition-colors duration-150 ${hasLive ? 'bg-[#7FC8A0]/[0.025]' : 'hover:bg-white/[0.018]'
+                      }`}
+                  >
                     <button
                       onClick={() => onWatchChannel(ch)}
-                      className="sticky left-0 z-10 w-[136px] sm:w-[220px] shrink-0 bg-[#080A0F]/95 hover:bg-white/[0.06] border-r border-white/10 px-2.5 sm:px-3 flex items-center gap-2 sm:gap-2.5 text-left transition-colors group"
+                      className={`sticky left-0 z-10 w-[136px] sm:w-[220px] shrink-0 border-r border-white/[0.08] px-2.5 sm:px-3 flex items-center gap-2 sm:gap-2.5 text-left transition-colors group ${FOCUS} ${hasLive ? 'bg-[#202A25]' : 'hover:bg-white/[0.05]'
+                        }`}
+                      style={!hasLive ? { background: SURFACE } : undefined}
                     >
-                      <ChannelLogo src={ch.logo} name={ch.name} size="xs" className="sm:w-9 sm:h-9 sm:rounded-lg sm:p-1" />
+                      {hasLive && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-r"
+                          style={{ background: OK }}
+                        />
+                      )}
+
+                      <ChannelLogo
+                        src={ch.logo}
+                        name={ch.name}
+                        size="xs"
+                        className="sm:w-9 sm:h-9 sm:rounded-lg sm:p-1"
+                      />
+
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1">
-                          <span className="text-[11px] sm:text-xs font-medium text-white/90 group-hover:text-white truncate">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[11px] sm:text-xs font-medium truncate ${hasLive ? 'text-white' : 'text-white/90 group-hover:text-white'
+                              }`}
+                          >
                             {ch.name}
                           </span>
                           {ch.isHD && (
@@ -271,10 +336,22 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] text-white/45 tabular-nums truncate block">
-                          CH {ch.channelNo}
+
+                        <span className="text-[10px] text-white/42 tabular-nums truncate block">
+                          CH {displayNo}
                         </span>
+
+                        {hasLive && (
+                          <span
+                            className="mt-0.5 hidden sm:inline-flex items-center gap-1 text-[10px] font-medium"
+                            style={{ color: OK }}
+                          >
+                            <span className="h-[5px] w-[5px] rounded-full" style={{ background: OK }} />
+                            On now
+                          </span>
+                        )}
                       </div>
+
                       <Play className="hidden sm:block w-3.5 h-3.5 text-white/75 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                     </button>
 
@@ -283,9 +360,9 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                         <div className="h-full flex items-center px-4">
                           <button
                             onClick={() => onWatchChannel(ch)}
-                            className="text-xs text-white/45 hover:text-white/80 transition-colors"
+                            className={`text-xs text-white/45 hover:text-white/80 transition-colors ${FOCUS}`}
                           >
-                            Live Broadcast · Watch {ch.name}
+                            Live broadcast · Watch {ch.name}
                           </button>
                         </div>
                       ) : (
@@ -295,45 +372,76 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                           const leftPx = ((clampedStart - windowStart) / 60000) * PX_PER_MIN;
                           const widthPx = Math.max(
                             40,
-                            ((clampedStop - clampedStart) / 60000) * PX_PER_MIN - 3
+                            ((clampedStop - clampedStart) / 60000) * PX_PER_MIN - 3,
                           );
                           const isLive = p.start <= nowMs && p.stop > nowMs;
                           const isPast = p.stop <= nowMs;
                           const reminded = isReminded(p.id);
+                          const pct = isLive ? progressPercent(p.start, p.stop, nowMs) : 0;
 
                           return (
                             <button
                               key={p.id}
                               onClick={() => setSelectedDetail({ channel: ch, prog: p })}
                               style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
-                              className={`absolute top-1.5 bottom-1.5 rounded-xl px-2.5 py-1.5 text-left overflow-hidden border transition-colors duration-150 flex flex-col justify-between ${
-                                isLive
-                                  ? 'bg-white/[0.12] border-white/50 hover:bg-white/[0.16]'
+                              className={`absolute top-1.5 bottom-1.5 rounded-xl px-2.5 py-1.5 text-left overflow-hidden border transition-colors duration-150 flex flex-col justify-between ${FOCUS} ${isLive
+                                  ? 'bg-[#7FC8A0]/[0.16] border-[#7FC8A0]/70 hover:bg-[#7FC8A0]/[0.20] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
                                   : isPast
-                                  ? 'bg-white/[0.02] border-white/[0.05] opacity-50 hover:opacity-75'
-                                  : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.09] hover:border-white/25'
-                              }`}
+                                    ? 'bg-white/[0.018] border-white/[0.045] opacity-42 hover:opacity-70'
+                                    : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.08] hover:border-white/22'
+                                }`}
                             >
+                              {isLive && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute inset-x-0 bottom-0 h-[3px] bg-white/12"
+                                >
+                                  <span
+                                    className="block h-full rounded-r bg-white"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </span>
+                              )}
+
                               <div className="flex items-center justify-between gap-1">
                                 <span
-                                  className={`text-xs font-medium truncate ${
-                                    isLive ? 'text-white' : 'text-white/85'
-                                  }`}
+                                  className={`text-xs font-medium truncate ${isLive ? 'text-white' : 'text-white/85'
+                                    }`}
                                 >
                                   {p.title}
                                 </span>
-                                {reminded && <BellRing className="w-3 h-3 text-white shrink-0" />}
+
+                                <span className="flex shrink-0 items-center gap-1">
+                                  {isLive && widthPx > 92 && (
+                                    <span
+                                      className="hidden sm:inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
+                                      style={{
+                                        color: '#0F1712',
+                                        background: OK,
+                                      }}
+                                    >
+                                      LIVE
+                                    </span>
+                                  )}
+                                  {reminded && <BellRing className="w-3 h-3 text-white shrink-0" />}
+                                </span>
                               </div>
-                              <div className="flex items-center gap-1.5 text-[10px] truncate">
-                                <span className="tabular-nums text-white/50">
+
+                              <div className="flex items-center gap-1.5 text-[10px] truncate pb-0.5">
+                                <span
+                                  className={`tabular-nums ${isLive ? 'text-white/82' : 'text-white/50'
+                                    }`}
+                                >
                                   {formatTimeIST(p.start)}
                                 </span>
                                 {p.isMovie && (
-                                  <span className="text-white/60 font-medium">· Movie</span>
+                                  <span className={isLive ? 'text-white/82 font-medium' : 'text-white/60 font-medium'}>
+                                    · Film
+                                  </span>
                                 )}
                                 {isLive && (
-                                  <span className="text-white/80 tabular-nums">
-                                    · {formatRemaining(p.stop, nowMs)}
+                                  <span className="text-white tabular-nums font-medium">
+                                    · {formatRemaining(p.stop, nowMs)} left
                                   </span>
                                 )}
                               </div>
@@ -353,7 +461,14 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
       {/* Selected Programme Detail Modal */}
       {selectedDetail && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-lg glass-panel rounded-2xl overflow-hidden">
+          <div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            data-nav-trap="true"
+            className="w-full max-w-lg rounded-2xl overflow-hidden border border-white/[0.10] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)]"
+            style={{ background: SURFACE }}
+          >
             <div className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -374,7 +489,7 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                 <button
                   onClick={() => setSelectedDetail(null)}
                   aria-label="Close"
-                  className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-white/65 hover:text-white"
+                  className={`w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-white/65 hover:text-white ${FOCUS}`}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -394,17 +509,30 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
               )}
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                {selectedDetail.prog.start <= nowMs && selectedDetail.prog.stop > nowMs && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold"
+                    style={{ background: OK, color: '#0F1712' }}
+                  >
+                    <span className="h-[6px] w-[6px] rounded-full bg-[#0F1712]" />
+                    On now
+                  </span>
+                )}
+
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] tabular-nums text-white/85">
                   <Clock className="w-3.5 h-3.5 text-white/55" />
                   {formatTimeIST(selectedDetail.prog.start)} – {formatTimeIST(selectedDetail.prog.stop)}
                 </span>
+
                 <span className="px-2.5 py-1 rounded-full bg-white/[0.06] text-white/75 tabular-nums">
                   {formatDuration(selectedDetail.prog.stop - selectedDetail.prog.start)}
                 </span>
+
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.06] text-white/75">
                   {selectedDetail.prog.isMovie && <Film className="w-3.5 h-3.5" />}
                   {selectedDetail.prog.category}
                 </span>
+
                 {selectedDetail.prog.start > nowMs && (
                   <span className="text-white/70 tabular-nums">
                     {formatStartsIn(selectedDetail.prog.start, nowMs)}
@@ -424,7 +552,7 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                     onWatchChannel(selectedDetail.channel);
                     setSelectedDetail(null);
                   }}
-                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-white text-[#080A0F] hover:bg-white/90 text-xs font-semibold transition-colors"
+                  className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-white text-[#1D2025] hover:bg-white/90 text-xs font-semibold transition-colors ${FOCUS}`}
                 >
                   <Play className="w-4 h-4 fill-current" />
                   Watch {selectedDetail.channel.name}
@@ -433,11 +561,10 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                 {selectedDetail.prog.start > nowMs && (
                   <button
                     onClick={() => onToggleReminder(selectedDetail.channel, selectedDetail.prog)}
-                    className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-medium border transition-colors ${
-                      isReminded(selectedDetail.prog.id)
-                        ? 'bg-white text-[#080A0F] border-white'
+                    className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-medium border transition-colors ${FOCUS} ${isReminded(selectedDetail.prog.id)
+                        ? 'bg-white text-[#1D2025] border-white'
                         : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/15'
-                    }`}
+                      }`}
                   >
                     {isReminded(selectedDetail.prog.id) ? (
                       <>

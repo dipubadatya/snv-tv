@@ -1,22 +1,6 @@
 
-
-import React, { useRef, useEffect, useState } from 'react';
-import {
-  Tv,
-  CalendarClock,
-  Film,
-  Search,
-  Settings,
-  Maximize,
-  Minimize,
-  X,
-  Layers,
-  RefreshCw,
-  Loader2,
-  ChevronDown,
-  Check,
-  Server,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Search, Settings, X, ChevronDown, Loader2, Check, RefreshCw } from 'lucide-react';
 import { CategorySelection, PlaylistSourceId, PlaylistSourceInfo, ViewMode } from '../types';
 
 interface NavbarProps {
@@ -39,44 +23,61 @@ interface NavbarProps {
   switchingSource: boolean;
 }
 
-function getGreetingIST(ms: number): string {
-  const hourStr = new Intl.DateTimeFormat('en-GB', {
+const NAV: { id: ViewMode; label: string }[] = [
+  { id: 'live', label: 'Live TV' },
+  { id: 'guide', label: 'Guide' },
+  { id: 'discover', label: 'Shows' },
+];
+
+const FOCUS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#14161A]';
+
+function formatClockIST(ms: number): string {
+  return new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    hour12: false,
-  }).format(new Date(ms));
-  const hour = Number(hourStr);
-  if (hour >= 5 && hour < 12) return 'Good Morning';
-  if (hour >= 12 && hour < 17) return 'Good Afternoon';
-  if (hour >= 17 && hour < 22) return 'Good Evening';
-  return 'Late Night';
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })
+    .format(new Date(ms))
+    .replace(/\s?(am|pm)$/i, (m) => m.toUpperCase());
 }
 
-function formatTvClockIST(ms: number): string {
+function formatDateIST(ms: number): string {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
   }).format(new Date(ms));
 }
 
-function formatTvDateIST(ms: number): string {
-  const d = new Date(ms);
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    weekday: 'short',
-  }).format(d);
-  const day = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    day: 'numeric',
-  }).format(d);
-  const month = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    month: 'short',
-  }).format(d);
-  return `${weekday}, ${day} ${month}`;
-}
+/* Round icon button, same size everywhere so the right side lines up. */
+const IconButton: React.FC<{
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+  className?: string;
+}> = ({ label, onClick, children, className = '' }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-label={label}
+    title={label}
+    className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/75 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white ${FOCUS} ${className}`}
+  >
+    {children}
+  </button>
+);
+
+/* White-only status dot: filled = working, outline = down. */
+const StatusDot: React.FC<{ ok: boolean }> = ({ ok }) => (
+  <span
+    aria-hidden="true"
+    className={`h-[7px] w-[7px] shrink-0 rounded-full ${ok ? 'bg-white' : 'border border-white/45 bg-transparent'
+      }`}
+  />
+);
 
 export const Navbar: React.FC<NavbarProps> = ({
   viewMode,
@@ -91,7 +92,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onRefreshPlaylist,
   refreshing,
   totalChannels,
-  epgReady,
   activeSourceId,
   sources,
   onSelectSource,
@@ -99,254 +99,305 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const desktopInputRef = useRef<HTMLInputElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
-  const serverMenuRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Partial<Record<ViewMode, HTMLButtonElement | null>>>({});
+  const serverRef = useRef<HTMLDivElement>(null);
+  const serverListRef = useRef<HTMLDivElement>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [serverMenuOpen, setServerMenuOpen] = useState(false);
-  const [isDocFullscreen, setIsDocFullscreen] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  const [pillReady, setPillReady] = useState(false);
 
-  // Sync browser fullscreen state
+  const searchExpanded = searchOpen || Boolean(searchQuery);
+
+  /* Server list: every source, plus the combined option */
+  const servers = useMemo(
+    () => [
+      ...sources.map((s) => ({
+        id: s.id as PlaylistSourceId,
+        short: s.label || s.name,
+        name: s.name,
+        info: s.ok
+          ? s.count > 0
+            ? `${s.count.toLocaleString()} channels`
+            : 'Ready'
+          : s.error || 'Offline',
+        ok: s.ok,
+      })),
+      {
+        id: 'all' as PlaylistSourceId,
+        short: 'All',
+        name: 'All servers',
+        info: totalChannels > 0 ? `${totalChannels.toLocaleString()} channels` : 'Every working server',
+        ok: sources.some((s) => s.ok),
+      },
+    ],
+    [sources, totalChannels],
+  );
+
+  const current = servers.find((s) => s.id === activeSourceId) ?? servers[0];
+
+  /* Sliding highlight under the active tab */
+  const measure = useCallback(() => {
+    const el = tabRefs.current[viewMode];
+    if (el) setPill({ x: el.offsetLeft, w: el.offsetWidth });
+  }, [viewMode]);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [measure]);
+
   useEffect(() => {
-    const onFs = () => setIsDocFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
+    if (!pill || pillReady) return;
+    const id = requestAnimationFrame(() => setPillReady(true));
+    return () => cancelAnimationFrame(id);
+  }, [pill, pillReady]);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [measure]);
+
+  /* Close the server menu on an outside tap, and focus the current server */
+  useEffect(() => {
+    if (!serverOpen) return undefined;
+    const onPointer = (e: PointerEvent) => {
+      if (!serverRef.current?.contains(e.target as Node)) setServerOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointer);
+    const t = window.setTimeout(() => {
+      serverListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    }, 30);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.clearTimeout(t);
+    };
+  }, [serverOpen]);
+
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+    setServerOpen(false);
+    window.setTimeout(() => {
+      const desktop = window.matchMedia('(min-width: 768px)').matches;
+      (desktop ? desktopInputRef : mobileInputRef).current?.focus();
+    }, 30);
   }, []);
 
-  // Close server dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (serverMenuRef.current && !serverMenuRef.current.contains(e.target as Node)) {
-        setServerMenuOpen(false);
-      }
-    };
-    if (serverMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [serverMenuOpen]);
+  const closeSearch = useCallback(() => {
+    onSearchChange('');
+    setSearchOpen(false);
+  }, [onSearchChange]);
 
-  // Keyboard shortcuts ('/' for search, 'Escape' to close overlays)
+  /* "/" opens search; unified snv-tv-back closes open server menu or search */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
-      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+      if (e.key === '/' && !typing) {
         e.preventDefault();
-        setSearchOpen(true);
-        setServerMenuOpen(false);
-        window.setTimeout(() => {
-          desktopInputRef.current?.focus();
-          mobileInputRef.current?.focus();
-        }, 20);
-      } else if (e.key === 'Escape') {
-        if (serverMenuOpen) setServerMenuOpen(false);
-        if (searchOpen && !searchQuery) setSearchOpen(false);
+        openSearch();
+      }
+    };
+    const onBack = (e: Event) => {
+      if (serverOpen) {
+        e.preventDefault();
+        setServerOpen(false);
+      } else if (searchOpen && !searchQuery) {
+        e.preventDefault();
+        setSearchOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [searchOpen, searchQuery, serverMenuOpen]);
+    window.addEventListener('snv-tv-back', onBack);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('snv-tv-back', onBack);
+    };
+  }, [openSearch, searchOpen, searchQuery, serverOpen]);
 
-  const toggleAppFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore if blocked by browser policy
-    }
+  /* Remote: spatial nav moves focus cleanly; Enter activates tab */
+  const onTabKeyDown = (e: React.KeyboardEvent, index: number) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    const next =
+      e.key === 'ArrowRight' ? Math.min(index + 1, NAV.length - 1) : Math.max(index - 1, 0);
+    const id = NAV[next].id;
+    tabRefs.current[id]?.focus();
   };
 
-  const navItems: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
-    { id: 'live', label: 'Live TV', icon: <Tv className="w-3.5 h-3.5" /> },
-    { id: 'guide', label: 'Guide', icon: <CalendarClock className="w-3.5 h-3.5" /> },
-    { id: 'discover', label: 'Shows', icon: <Film className="w-3.5 h-3.5" /> },
-  ];
-
-  const allSourcesOk = sources.some((s) => s.ok);
-  const serverOptions: {
-    id: PlaylistSourceId;
-    label: string;
-    subtitle: string;
-    count: number;
-    ok: boolean;
-  }[] = [
-    ...sources.map((s) => ({
-      id: s.id as PlaylistSourceId,
-      label: s.label,
-      subtitle: s.subtitle || s.name,
-      count: s.count,
-      ok: s.ok,
-    })),
-    {
-      id: 'all',
-      label: 'All Servers',
-      subtitle: 'Combined playlist',
-      count: totalChannels,
-      ok: allSourcesOk,
-    },
-  ];
-
-  const activeServer =
-    serverOptions.find((s) => s.id === activeSourceId) || serverOptions[0];
-
-  const greeting = getGreetingIST(nowMs);
-  const clockStr = formatTvClockIST(nowMs);
-  const dateStr = formatTvDateIST(nowMs);
-
-  // Luminous 2026 Spatial Frosted Glass Tokens
-  const glassPill =
-    'bg-[#1E242E]/70 hover:bg-[#272F3C]/80 border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_28px_-6px_rgba(0,0,0,0.55)] backdrop-blur-2xl';
+  /* Remote: Up / Down inside the server list */
+  const onServerKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const rows = Array.from(serverListRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
+    const i = rows.indexOf(document.activeElement as HTMLElement);
+    if (i === -1) return;
+    e.preventDefault();
+    rows[e.key === 'ArrowDown' ? Math.min(i + 1, rows.length - 1) : Math.max(i - 1, 0)]?.focus();
+  };
 
   return (
-    <header className="shrink-0 z-40 w-full select-none bg-gradient-to-b from-[#131822]/90 via-[#131822]/45 to-transparent">
-      <div className="max-w-[1920px] mx-auto px-3.5 sm:px-6 lg:px-10 pt-3 pb-2.5 sm:pt-4 sm:pb-3 flex items-center justify-between gap-2 sm:gap-4">
-        {/* LEFT: Ambient Clock & Desktop Segmented Navigation */}
-        <div className="flex items-center gap-4 lg:gap-7 min-w-0">
-          {/* Clock & Date */}
+    <header data-nav-zone="navbar" className="z-40 w-full shrink-0 select-none">
+      <div className="mx-auto flex h-16 max-w-[1920px] items-center gap-3 px-4 sm:h-[72px] sm:px-6 lg:px-10">
+        {/* LEFT: SNV TV, then the clock */}
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:flex-none md:basis-[240px] lg:basis-[280px]">
           <button
             type="button"
             onClick={() => onViewModeChange('live')}
-            className="flex items-center gap-2.5 sm:gap-3.5 text-left group focus:outline-none shrink-0"
-            title={totalChannels > 0 ? `${totalChannels.toLocaleString()} Channels` : 'Live TV'}
+            aria-label="SNV TV home"
+            className={`flex shrink-0 items-baseline gap-[3px] rounded-lg leading-none ${FOCUS}`}
           >
-            <span className="text-[21px] sm:text-[28px] font-light tracking-[-0.03em] text-white/95 tabular-nums leading-none">
-              {clockStr}
+            <span className="text-[19px] font-bold tracking-[-0.035em] text-white sm:text-[21px]">
+              SNV
             </span>
-            <span
-              className="hidden sm:block h-5 w-px bg-white/[0.16] shrink-0"
-              aria-hidden="true"
-            />
-            <div className="hidden sm:flex flex-col justify-center">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/45 leading-none">
-                {greeting}
-              </span>
-              <span className="hidden xl:block text-[12px] font-normal tracking-[-0.01em] text-white/80 leading-tight mt-1">
-                {dateStr}
-              </span>
-            </div>
+            <span className="text-[19px] font-light tracking-[-0.02em] text-white/55 sm:text-[21px]">
+              TV
+            </span>
           </button>
 
-          {/* Primary Segmented Pill Navigation (Hidden on Mobile < md to avoid duplicate nav & clutter) */}
-          <nav
-            aria-label="Primary Views"
-            className="hidden md:flex items-center gap-1 p-1 rounded-full bg-[#1E242E]/70 border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
+          <span aria-hidden="true" className="hidden h-6 w-px bg-white/[0.12] sm:block" />
+
+          <button
+            type="button"
+            onClick={() => onViewModeChange('live')}
+            aria-label="Go to Live TV"
+            className={`hidden items-baseline gap-2.5 rounded-lg text-left sm:flex ${FOCUS}`}
           >
-            {navItems.map((item) => {
+            <span className="text-[17px] font-medium tabular-nums tracking-[-0.02em] text-white sm:text-[19px]">
+              {formatClockIST(nowMs)}
+            </span>
+            <span className="hidden text-[14px] text-white/45 xl:inline">
+              {formatDateIST(nowMs)}
+            </span>
+          </button>
+        </div>
+
+        {/* CENTRE: tabs */}
+        <nav aria-label="Main" className="hidden flex-1 justify-center md:flex">
+          <div
+            ref={navRef}
+            role="tablist"
+            className="relative flex items-center rounded-full border border-white/[0.08] bg-white/[0.05] p-1"
+          >
+            {pill && (
+              <span
+                aria-hidden="true"
+                className={`absolute bottom-1 top-1 left-0 rounded-full bg-white ${pillReady
+                    ? 'motion-safe:transition-[transform,width] motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.2,0.8,0.2,1)]'
+                    : ''
+                  }`}
+                style={{ width: pill.w, transform: `translateX(${pill.x}px)` }}
+              />
+            )}
+            {NAV.map((item, i) => {
               const active = viewMode === item.id;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    tabRefs.current[item.id] = el;
+                  }}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
+                  tabIndex={0}
                   onClick={() => onViewModeChange(item.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] tracking-[-0.01em] transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    active
-                      ? 'bg-white text-[#10141D] font-semibold shadow-[0_3px_12px_rgba(255,255,255,0.25)]'
-                      : 'text-white/70 hover:text-white hover:bg-white/[0.08] font-medium'
-                  }`}
+                  onKeyDown={(e) => onTabKeyDown(e, i)}
+                  className={`relative z-10 h-9 rounded-full px-5 text-[15px] transition-colors duration-200 ${FOCUS} ${active ? 'font-semibold text-[#14161A]' : 'font-medium text-white/65 hover:text-white'
+                    }`}
                 >
-                  <span className={active ? 'text-[#10141D]' : 'text-white/60'}>{item.icon}</span>
-                  <span>{item.label}</span>
+                  {item.label}
                 </button>
               );
             })}
-          </nav>
-        </div>
+          </div>
+        </nav>
 
-        {/* RIGHT: Clean, Focused Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Server Dropdown Selector */}
-          <div ref={serverMenuRef} className="relative">
+        {/* RIGHT: server, category, search, settings */}
+        <div className="flex shrink-0 items-center justify-end gap-1 md:basis-[240px] md:gap-2 lg:basis-[280px]">
+          {/* Server: always on screen, tap to switch */}
+          <div ref={serverRef} className="relative">
             <button
               type="button"
-              onClick={() => setServerMenuOpen((prev) => !prev)}
-              disabled={switchingSource}
-              aria-expanded={serverMenuOpen}
+              onClick={() => {
+                setServerOpen((v) => !v);
+                setSearchOpen(false);
+              }}
               aria-haspopup="listbox"
-              title="Select Playlist Server"
-              className={`inline-flex items-center gap-1.5 sm:gap-2 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-full text-[11.5px] sm:text-[12.5px] font-medium text-white/95 transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${glassPill}`}
-            >
-              {switchingSource ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-white/80 shrink-0" />
-              ) : (
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    activeServer?.ok
-                      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                      : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]'
-                  }`}
-                />
-              )}
-              <span className="max-w-[78px] sm:max-w-[115px] truncate tracking-[-0.01em]">
-                {activeServer?.label || 'Server'}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-white/55 transition-transform duration-200 shrink-0 ${
-                  serverMenuOpen ? 'rotate-180 text-white' : ''
+              aria-expanded={serverOpen}
+              aria-label={`Server ${current?.name ?? ''}. Tap to change`}
+              title={`Server: ${current?.name ?? ''}`}
+              className={`flex h-10 max-w-[104px] items-center gap-2 rounded-full border border-white/10 pl-3 pr-2 text-[14px] font-medium text-white/85 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white sm:max-w-[150px] ${FOCUS} ${serverOpen ? 'bg-white/[0.06] text-white' : ''
                 }`}
+            >
+              {switchingSource || refreshing ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/70" />
+              ) : (
+                <StatusDot ok={Boolean(current?.ok)} />
+              )}
+              <span className="min-w-0 truncate">{current?.short ?? 'Server'}</span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-white/45 transition-transform duration-200 ${serverOpen ? 'rotate-180 text-white/75' : ''
+                  }`}
               />
             </button>
 
-            {/* Luminous Frosted Server Menu */}
-            {serverMenuOpen && (
+            {serverOpen && (
               <div
-                role="listbox"
-                aria-label="Available Servers"
-                className="absolute right-0 mt-2 w-60 p-1.5 rounded-[22px] bg-[#1E242E]/88 border border-white/[0.2] shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_24px_56px_-10px_rgba(0,0,0,0.78)] backdrop-blur-3xl z-50 origin-top-right animate-in fade-in zoom-in-95 duration-150"
+                data-nav-trap="true"
+                className="absolute right-0 top-[calc(100%+8px)] z-50 w-[min(300px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#14161A] shadow-[0_20px_60px_-20px_rgba(0,0,0,0.85)]"
               >
-                <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-white/[0.1] mb-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/50 flex items-center gap-1.5">
-                    <Server className="w-3 h-3 text-white/45" />
-                    Playlist Server
-                  </span>
-                  {totalChannels > 0 && (
-                    <span className="text-[10.5px] font-medium text-white/50 tabular-nums">
-                      {totalChannels.toLocaleString()} ch
-                    </span>
-                  )}
+                <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5">
+                  <span className="text-[14px] font-semibold text-white">Server</span>
+                  <button
+                    type="button"
+                    onClick={onRefreshPlaylist}
+                    disabled={refreshing}
+                    className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-white/65 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white disabled:opacity-50 ${FOCUS}`}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                    {refreshing ? 'Refreshing' : 'Refresh'}
+                  </button>
                 </div>
 
-                <div className="space-y-0.5">
-                  {serverOptions.map((srv) => {
-                    const isSelected = activeSourceId === srv.id;
+                <div
+                  ref={serverListRef}
+                  role="listbox"
+                  aria-label="Servers"
+                  onKeyDown={onServerKeyDown}
+                  className="max-h-[min(320px,60dvh)] overflow-y-auto p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {servers.map((s) => {
+                    const selected = s.id === activeSourceId;
                     return (
                       <button
-                        key={srv.id}
+                        key={s.id}
                         type="button"
                         role="option"
-                        aria-selected={isSelected}
+                        aria-selected={selected}
                         onClick={() => {
-                          onSelectSource(srv.id);
-                          setServerMenuOpen(false);
+                          onSelectSource(s.id);
+                          setServerOpen(false);
                         }}
-                        className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-2xl text-left transition-all duration-150 ${
-                          isSelected
-                            ? 'bg-white/[0.16] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                            : 'text-white/80 hover:bg-white/[0.09] hover:text-white'
-                        }`}
+                        className={`flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${selected ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+                          }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              srv.ok
-                                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
-                                : 'bg-amber-400'
-                            }`}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-[12.5px] font-semibold leading-tight truncate">
-                              {srv.label}
-                            </div>
-                            <div className="text-[10.5px] text-white/50 truncate mt-0.5">
-                              {srv.subtitle}
-                              {srv.count > 0 && srv.id !== 'all'
-                                ? ` · ${srv.count.toLocaleString()}`
-                                : ''}
-                            </div>
-                          </div>
-                        </div>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
+                        <StatusDot ok={s.ok} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] font-medium text-white/90">
+                            {s.name}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[13px] text-white/45">
+                            {s.info}
+                          </span>
+                        </span>
+                        {selected && (
+                          <Check className="h-4 w-4 shrink-0 text-white" strokeWidth={2.5} />
+                        )}
                       </button>
                     );
                   })}
@@ -355,162 +406,122 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
 
-          {/* Category Drawer Pill (Hidden on Mobile < md to keep small screens clean & uncluttered) */}
           <button
             type="button"
             onClick={onToggleCategoryDrawer}
-            className={`hidden md:inline-flex items-center gap-2 h-9 px-3.5 rounded-full text-[12.5px] font-medium text-white/95 transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${glassPill}`}
-            title="Switch Category"
+            aria-label={`Change category. Now showing ${activeCategory.label}`}
+            className={`hidden h-10 max-w-[170px] items-center gap-1.5 rounded-full border border-white/10 pl-4 pr-3 text-[14px] font-medium text-white/85 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white xl:inline-flex ${FOCUS}`}
           >
-            <Layers className="w-3.5 h-3.5 text-white/65 shrink-0" />
-            <span className="max-w-[125px] truncate tracking-[-0.01em]">
-              {activeCategory.label}
-            </span>
+            <span className="truncate">{activeCategory.label}</span>
+            <ChevronDown className="h-4 w-4 shrink-0 text-white/45" />
           </button>
 
-          {/* Desktop Expandable Search */}
-          <div className="hidden md:flex items-center">
-            {searchOpen || searchQuery ? (
-              <div className="relative flex items-center">
-                <Search className="w-3.5 h-3.5 text-white/50 absolute left-3.5 pointer-events-none" />
-                <input
-                  ref={desktopInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="Search channels, shows..."
-                  className="w-56 h-9 rounded-full bg-[#1E242E]/85 focus:bg-[#252D3A]/90 border border-white/[0.22] pl-9 pr-8 text-[12.5px] text-white placeholder:text-white/45 outline-none shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl transition-all duration-200 focus:ring-2 focus:ring-white/30"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSearchChange('');
-                    setSearchOpen(false);
-                  }}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 text-white/50 hover:text-white transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
+          {/* Desktop search: the icon widens into a field */}
+          <div
+            className={`relative hidden h-10 items-center overflow-hidden rounded-full border transition-[width,background-color,border-color] duration-200 ease-out md:flex ${searchExpanded
+                ? 'w-56 border-white/15 bg-white/[0.06] xl:w-64'
+                : 'w-10 border-transparent bg-transparent hover:bg-white/[0.08]'
+              }`}
+          >
+            <button
+              type="button"
+              onClick={() => (searchExpanded ? desktopInputRef.current?.focus() : openSearch())}
+              aria-label="Search (press /)"
+              title="Search (press /)"
+              tabIndex={searchExpanded ? -1 : 0}
+              className={`absolute left-0 top-0 flex h-10 w-10 items-center justify-center rounded-full text-white/75 hover:text-white ${FOCUS}`}
+            >
+              <Search className="h-[18px] w-[18px]" />
+            </button>
+            <input
+              ref={desktopInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onBlur={() => {
+                if (!searchQuery) setSearchOpen(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  closeSearch();
+                  desktopInputRef.current?.blur();
+                }
+              }}
+              tabIndex={searchExpanded ? 0 : -1}
+              placeholder="Channels or shows"
+              aria-label="Search channels or shows"
+              className={`h-full w-full bg-transparent pl-10 pr-9 text-[15px] text-white outline-none placeholder:text-white/35 transition-opacity duration-150 ${searchExpanded ? 'opacity-100' : 'pointer-events-none opacity-0'
+                }`}
+            />
+            {searchQuery && (
               <button
                 type="button"
-                onClick={() => {
-                  setSearchOpen(true);
-                  window.setTimeout(() => desktopInputRef.current?.focus(), 20);
-                }}
-                aria-label="Search Channels (/)"
-                title="Search Channels (/)"
-                className={`w-9 h-9 rounded-full flex items-center justify-center text-white/85 hover:text-white transition-all duration-150 active:scale-[0.96] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${glassPill}`}
+                onClick={closeSearch}
+                aria-label="Clear search"
+                className={`absolute right-1 flex h-8 w-8 items-center justify-center rounded-full text-white/50 hover:bg-white/[0.08] hover:text-white ${FOCUS}`}
               >
-                <Search className="w-3.5 h-3.5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
 
-          {/* Mobile Search Trigger */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !searchOpen;
-              setSearchOpen(next);
-              setServerMenuOpen(false);
-              if (next) {
-                window.setTimeout(() => mobileInputRef.current?.focus(), 20);
-              }
-            }}
-            aria-label="Search Channels"
-            className={`md:hidden w-8 h-8 rounded-full flex items-center justify-center transition-all duration-150 active:scale-[0.96] ${
-              searchOpen || searchQuery
-                ? 'bg-white text-[#10141D] shadow-sm'
-                : `${glassPill} text-white/85 hover:text-white`
-            }`}
+          {/* Mobile search */}
+          <IconButton
+            label="Search"
+            onClick={() => (searchExpanded ? closeSearch() : openSearch())}
+            className={`md:hidden ${searchExpanded ? 'bg-white/[0.1] text-white' : ''}`}
           >
-            <Search className="w-3.5 h-3.5" />
-          </button>
+            <Search className="h-[18px] w-[18px]" />
+          </IconButton>
 
-          {/* Sync Playlist & Guide Indicator */}
-          <button
-            type="button"
-            onClick={onRefreshPlaylist}
-            disabled={refreshing}
-            aria-label="Sync Playlist & Guide"
-            title={
-              refreshing
-                ? 'Syncing...'
-                : `${totalChannels.toLocaleString()} Channels${epgReady ? ' · EPG Synced' : ''} (Click to refresh)`
-            }
-            className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-white/85 hover:text-white transition-all duration-150 active:scale-[0.96] disabled:opacity-45 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${glassPill}`}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-white' : ''}`} />
-            <span
-              className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                epgReady
-                  ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
-                  : 'bg-amber-400'
-              }`}
-            />
-          </button>
-
-          {/* Fullscreen Toggle (Desktop / Tablet) */}
-          <button
-            type="button"
-            onClick={toggleAppFullscreen}
-            aria-label="Toggle Fullscreen"
-            title="Toggle Fullscreen"
-            className={`hidden sm:flex w-9 h-9 rounded-full items-center justify-center text-white/85 hover:text-white transition-all duration-150 active:scale-[0.96] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${glassPill}`}
-          >
-            {isDocFullscreen ? (
-              <Minimize className="w-3.5 h-3.5" />
-            ) : (
-              <Maximize className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {/* Settings & Reminders */}
-          <button
-            type="button"
+          <IconButton
+            label={reminderCount > 0 ? `Settings, ${reminderCount} reminders` : 'Settings'}
             onClick={onOpenSettings}
-            aria-label="Settings & Reminders"
-            title="Settings & Reminders"
-            className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-white/85 hover:text-white transition-all duration-150 active:scale-[0.96] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${glassPill}`}
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="h-[18px] w-[18px]" />
             {reminderCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-white text-[#10141D] text-[9.5px] font-bold tabular-nums flex items-center justify-center shadow-md">
-                {reminderCount}
+              <span className="absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-white px-1 text-[11px] font-semibold tabular-nums text-[#14161A]">
+                {reminderCount > 9 ? '9+' : reminderCount}
               </span>
             )}
-          </button>
+          </IconButton>
         </div>
       </div>
 
-      {/* Mobile Expandable Search Row (Only shown when search is actively opened) */}
-      {(searchOpen || searchQuery) && (
-        <div className="md:hidden px-3.5 pb-3">
-          <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 text-white/50 absolute left-3.5 pointer-events-none" />
+      {/* Mobile search row */}
+      {searchExpanded && (
+        <div className="flex items-center gap-2 px-4 pb-3 md:hidden">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
             <input
               ref={mobileInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search channels, movies, serials..."
-              className="w-full h-9 rounded-full bg-[#1E242E]/88 focus:bg-[#252D3A]/95 border border-white/[0.2] pl-9 pr-9 text-[12.5px] text-white placeholder:text-white/45 outline-none shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl transition-colors"
+              placeholder="Channels or shows"
+              aria-label="Search channels or shows"
+              enterKeyHint="search"
+              className="h-11 w-full rounded-full border border-white/10 bg-white/[0.06] pl-10 pr-10 text-[15px] text-white outline-none placeholder:text-white/35 focus:border-white/25"
             />
-            <button
-              type="button"
-              onClick={() => {
-                onSearchChange('');
-                setSearchOpen(false);
-              }}
-              aria-label="Close search"
-              className="absolute right-2 w-7 h-7 rounded-full flex items-center justify-center text-white/50 hover:text-white"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Clear search"
+                className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-white/50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
+          <button
+            type="button"
+            onClick={closeSearch}
+            className="h-11 shrink-0 px-2 text-[15px] font-medium text-white/80"
+          >
+            Cancel
+          </button>
         </div>
       )}
     </header>
