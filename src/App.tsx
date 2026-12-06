@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import {
   Channel,
   PlaylistResponse,
@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { formatTimeIST, formatRemaining, getProgressPercent } from './utils/time';
 import { fetchAndParseClientFallback } from './utils/playlistFetcher';
+import { useTVNavigation } from './utils/tvNavigation';
 
 const LS_FAVS = 'jiostb_favorites_v1';
 const LS_RECENT = 'jiostb_recent_v1';
@@ -309,7 +310,35 @@ export default function App() {
     }
   }, [playlist?.activeSourceId, playlist?.fetchedAt, playlist?.channels?.length, loadEpgSummary]);
 
-  const allChannels = useMemo(() => playlist?.channels || [], [playlist]);
+  const allChannels = useMemo(() => {
+    const raw = playlist?.channels || [];
+    const used = new Set<number>();
+    for (const ch of raw) {
+      if (typeof ch.channelNumber === 'number' && ch.channelNumber > 0) {
+        used.add(ch.channelNumber);
+      }
+    }
+    return raw.map((ch, idx) => {
+      if (typeof ch.channelNumber === 'number' && ch.channelNumber > 0) {
+        return ch.channelNo === ch.channelNumber ? ch : { ...ch, channelNo: ch.channelNumber };
+      }
+      let fallback = idx + 1;
+      while (used.has(fallback)) fallback++;
+      used.add(fallback);
+      return { ...ch, channelNumber: fallback, channelNo: fallback };
+    });
+  }, [playlist]);
+
+  const channelByNumberMap = useMemo(() => {
+    const map = new Map<number, Channel>();
+    for (const ch of allChannels) {
+      const n = ch.channelNumber;
+      if (n > 0 && !map.has(n)) {
+        map.set(n, ch);
+      }
+    }
+    return map;
+  }, [allChannels]);
 
   const activeChannel = useMemo(
     () => allChannels.find((c) => c.id === activeChannelId) || allChannels[0] || null,
@@ -486,27 +515,130 @@ export default function App() {
     [categoryChannels, allChannels, activeChannel?.id, selectChannel]
   );
 
+  const [dialBuffer, setDialBuffer] = useState<string>('');
+  const [dialStatus, setDialStatus] = useState<'typing' | 'not_found'>('typing');
+  const dialBufferRef = useRef<string>('');
+  const dialTimerRef = useRef<number | null>(null);
+  const dialClearTimerRef = useRef<number | null>(null);
+
+  const clearDialTimers = useCallback(() => {
+    if (dialTimerRef.current !== null) {
+      window.clearTimeout(dialTimerRef.current);
+      dialTimerRef.current = null;
+    }
+    if (dialClearTimerRef.current !== null) {
+      window.clearTimeout(dialClearTimerRef.current);
+      dialClearTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (document.activeElement?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (e.key === 'ArrowUp' && viewMode === 'live') {
-        e.preventDefault();
-        zapChannel(-1);
-      } else if (e.key === 'ArrowDown' && viewMode === 'live') {
-        e.preventDefault();
-        zapChannel(1);
-      } else if (e.key === 'g' || e.key === 'G') {
-        e.preventDefault();
-        setViewMode((m) => (m === 'guide' ? 'live' : 'guide'));
-      } else if (e.key === 'Escape') {
-        setCategoryDrawerOpen(false);
-        setSettingsOpen(false);
+    return () => clearDialTimers();
+  }, [clearDialTimers]);
+
+  const commitNumericDial = useCallback(
+    (raw: string) => {
+      clearDialTimers();
+      if (!raw) return;
+      const num = parseInt(raw, 10);
+      const matched = num > 0 ? channelByNumberMap.get(num) || null : null;
+      if (matched) {
+        dialBufferRef.current = '';
+        setDialBuffer('');
+        setDialStatus('typing');
+        selectChannel(matched);
+      } else {
+        setDialStatus('not_found');
+        dialClearTimerRef.current = window.setTimeout(() => {
+          dialBufferRef.current = '';
+          setDialBuffer('');
+          setDialStatus('typing');
+        }, 1500);
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [zapChannel, viewMode]);
+    },
+    [clearDialTimers, channelByNumberMap, selectChannel]
+  );
+
+  const handleDigitInput = useCallback(
+    (digit: string) => {
+      if (dialClearTimerRef.current !== null) {
+        window.clearTimeout(dialClearTimerRef.current);
+        dialClearTimerRef.current = null;
+      }
+      if (dialTimerRef.current !== null) {
+        window.clearTimeout(dialTimerRef.current);
+        dialTimerRef.current = null;
+      }
+
+      const prev = dialStatus === 'not_found' ? '' : dialBufferRef.current;
+      const next = prev.length >= 4 ? prev : prev + digit;
+      dialBufferRef.current = next;
+      setDialBuffer(next);
+      setDialStatus('typing');
+
+      dialTimerRef.current = window.setTimeout(() => {
+        commitNumericDial(dialBufferRef.current);
+      }, 1800);
+    },
+    [commitNumericDial, dialStatus]
+  );
+
+  const handleConfirmNumericDial = useCallback(() => {
+    if (!dialBufferRef.current) return;
+    commitNumericDial(dialBufferRef.current);
+  }, [commitNumericDial]);
+
+  const handleCancelNumericDial = useCallback(
+    (mode: 'backspace' | 'cancel') => {
+      clearDialTimers();
+      if (mode === 'cancel' || dialStatus === 'not_found' || dialBufferRef.current.length <= 1) {
+        dialBufferRef.current = '';
+        setDialBuffer('');
+        setDialStatus('typing');
+        return;
+      }
+      const next = dialBufferRef.current.slice(0, -1);
+      dialBufferRef.current = next;
+      setDialBuffer(next);
+      setDialStatus('typing');
+      dialTimerRef.current = window.setTimeout(() => {
+        commitNumericDial(dialBufferRef.current);
+      }, 1800);
+    },
+    [clearDialTimers, commitNumericDial, dialStatus]
+  );
+
+  const handleRemoteBack = useCallback(() => {
+    const backEvent = new CustomEvent('snv-tv-back', { cancelable: true });
+    window.dispatchEvent(backEvent);
+    if (backEvent.defaultPrevented) return;
+
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
+    if (categoryDrawerOpen) {
+      setCategoryDrawerOpen(false);
+      return;
+    }
+    if (viewMode !== 'live') {
+      setViewMode('live');
+    }
+  }, [settingsOpen, categoryDrawerOpen, viewMode]);
+
+  useTVNavigation({
+    onBack: handleRemoteBack,
+    onChannelSurf: zapChannel,
+    onToggleGuide: () => setViewMode((m) => (m === 'guide' ? 'live' : 'guide')),
+    onDigitInput: handleDigitInput,
+    isNumericDialActive: () => dialBufferRef.current.length > 0,
+    onConfirmNumericDial: handleConfirmNumericDial,
+    onCancelNumericDial: handleCancelNumericDial,
+  });
+
+  const dialNum = dialBuffer ? parseInt(dialBuffer, 10) : 0;
+  const dialPreviewChannel = dialNum > 0 ? channelByNumberMap.get(dialNum) || null : null;
+  const dialIsInvalid = Boolean(dialBuffer) && (dialStatus === 'not_found' || !dialPreviewChannel);
 
   const handleQuickPlayGlobalTest = () => {
     const globalCh =
@@ -656,7 +788,10 @@ export default function App() {
         /* LIVE TV CINEMA SHELL */
         <div className="flex-1 flex flex-col min-h-0 lg:overflow-hidden pb-20 md:pb-0">
           {/* Desktop Horizontal Category Pill Bar */}
-          <div className="hidden lg:flex shrink-0 max-w-[1920px] w-full mx-auto px-6 lg:px-10 pb-3.5 items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div
+            data-nav-zone="categories"
+            className="hidden lg:flex shrink-0 max-w-[1920px] w-full mx-auto px-6 lg:px-10 pb-3.5 items-center gap-1.5 overflow-x-auto no-scrollbar"
+          >
             {quickCategoryPills.map((pill) => {
               const active =
                 !searchQuery && category.type === pill.type && category.value === pill.value;
@@ -767,7 +902,10 @@ export default function App() {
               )}
 
               {/* Mobile Scrollable Category Chips */}
-              <div className="flex lg:hidden items-center gap-1.5 px-3.5 py-2.5 overflow-x-auto no-scrollbar border-b border-white/[0.06] bg-[#141312]/60 backdrop-blur-xl">
+              <div
+                data-nav-zone="categories"
+                className="flex lg:hidden items-center gap-1.5 px-3.5 py-2.5 overflow-x-auto no-scrollbar border-b border-white/[0.06] bg-[#141312]/60 backdrop-blur-xl"
+              >
                 {quickCategoryPills.map((pill) => {
                   const active =
                     !searchQuery && category.type === pill.type && category.value === pill.value;
@@ -861,7 +999,10 @@ export default function App() {
                 )}
 
                 {mobilePanel === 'dock' && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  <div
+                    data-nav-zone="dock"
+                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"
+                  >
                     {dockChannels.map((ch) => {
                       const isActive = activeChannel?.id === ch.id;
                       const epg = epgSummary[ch.id];
@@ -875,7 +1016,7 @@ export default function App() {
                           type="button"
                           onClick={() => selectChannel(ch)}
                           className={`rounded-2xl p-3.5 text-left border transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${isActive
-                            ? 'border-white/75 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_24px_-6px_rgba(0,0,0,0.5)]'
+                            ? 'currently-playing border-white/75 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_24px_-6px_rgba(0,0,0,0.5)]'
                             : 'border-white/[0.1] bg-[#222120]/60 hover:bg-white/[0.1] hover:border-white/[0.18]'
                             }`}
                         >
@@ -886,7 +1027,7 @@ export default function App() {
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
                               )}
                               <span className="text-[10.5px] font-semibold text-white/45 tabular-nums">
-                                {ch.channelNo}
+                                {ch.channelNumber ?? ch.channelNo}
                               </span>
                             </div>
                           </div>
@@ -923,7 +1064,7 @@ export default function App() {
 
               {/* Desktop Floating Frosted-Glass Channel Dock (xl+) */}
               {dockChannels.length > 0 && (
-                <section className="hidden xl:block mt-5">
+                <section data-nav-zone="dock" className="hidden xl:block mt-5">
                   <div className="flex items-center justify-between px-1 mb-2.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/50">
                       Quick Zap Dock
@@ -948,7 +1089,7 @@ export default function App() {
                             type="button"
                             onClick={() => selectChannel(ch)}
                             className={`group shrink-0 w-[166px] rounded-2xl p-3 text-left border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/65 ${isActive
-                              ? 'border-white/80 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_10px_24px_-6px_rgba(0,0,0,0.5)] scale-[1.02]'
+                              ? 'currently-playing border-white/80 bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_10px_24px_-6px_rgba(0,0,0,0.5)] scale-[1.02]'
                               : 'border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.1] hover:border-white/[0.18] hover:scale-[1.02]'
                               }`}
                           >
@@ -959,7 +1100,7 @@ export default function App() {
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
                                 )}
                                 <span className="text-[10.5px] font-semibold text-white/45 tabular-nums">
-                                  {ch.channelNo}
+                                  {ch.channelNumber ?? ch.channelNo}
                                 </span>
                               </div>
                             </div>
@@ -996,7 +1137,7 @@ export default function App() {
               )}
 
               {/* Desktop Active Channel Now/Next & Schedule (xl+) */}
-              <div className="hidden xl:block mt-5 pb-2">
+              <div data-nav-zone="dock" className="hidden xl:block mt-5 pb-2">
                 <NowNextSchedule
                   channel={activeChannel}
                   nowMs={nowMs}
@@ -1111,6 +1252,65 @@ export default function App() {
         }}
         nowMs={nowMs}
       />
+
+      {/* Numeric Remote Channel Dial OSD Overlay */}
+      {dialBuffer && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`pointer-events-none fixed top-20 right-4 sm:right-6 lg:right-10 z-50 min-w-[230px] max-w-[320px] rounded-2xl border px-4 py-3 backdrop-blur-2xl shadow-[0_18px_48px_-10px_rgba(0,0,0,0.85)] transition-all duration-150 ${
+            dialIsInvalid
+              ? 'border-amber-400/60 bg-[#2a1914]/92 shadow-[0_0_24px_rgba(251,191,36,0.22)]'
+              : 'border-[#00ff88]/55 bg-[#121715]/92 shadow-[0_0_24px_rgba(0,255,136,0.22)]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span
+              className={`font-mono text-2xl sm:text-3xl font-bold tracking-wider tabular-nums ${
+                dialIsInvalid
+                  ? 'text-amber-300'
+                  : 'text-[#00ff88] drop-shadow-[0_0_10px_rgba(0,255,136,0.55)]'
+              }`}
+            >
+              #{dialBuffer}
+            </span>
+            <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">
+              {dialIsInvalid ? 'Invalid' : 'Enter · Tune'}
+            </span>
+          </div>
+
+          {dialPreviewChannel ? (
+            <div className="mt-2.5 flex items-center gap-2.5 border-t border-white/[0.08] pt-2.5">
+              <ChannelLogo
+                src={dialPreviewChannel.logo}
+                name={dialPreviewChannel.name}
+                size="sm"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13.5px] font-semibold text-white">
+                  {dialPreviewChannel.name}
+                </p>
+                <p className="truncate text-[11px] text-white/55">
+                  {epgSummary[dialPreviewChannel.id]?.now?.title ||
+                    `${dialPreviewChannel.language} · ${dialPreviewChannel.genre}`}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-2 flex items-center gap-2 border-t border-white/[0.1] pt-2 text-amber-200">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-300" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold">Channel #{dialBuffer} Not Found</p>
+                <p className="text-[10.5px] text-amber-200/70">
+                  {allChannels.length > 0
+                    ? 'No matching channel number'
+                    : 'No channels loaded'}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
