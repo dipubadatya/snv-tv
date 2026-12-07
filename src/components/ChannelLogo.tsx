@@ -233,11 +233,9 @@ export const ChannelLogo: React.FC<ChannelLogoProps> = ({
           referrerPolicy="no-referrer"
           onLoad={handleLoad}
           onError={() => setFailed(true)}
-          className={`h-full w-full ${
-            isCover ? 'object-cover p-0' : `object-contain ${s.containPad}`
-          } motion-safe:transition-opacity motion-safe:duration-200 ${
-            loaded ? 'opacity-100' : 'opacity-0'
-          }`}
+          className={`h-full w-full ${isCover ? 'object-cover p-0' : `object-contain ${s.containPad}`
+            } motion-safe:transition-opacity motion-safe:duration-200 ${loaded ? 'opacity-100' : 'opacity-0'
+            }`}
         />
       ) : (
         <span
