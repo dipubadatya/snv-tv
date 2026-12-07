@@ -211,8 +211,8 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
               key={t.id}
               onClick={() => setActiveTab(t.id)}
               className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-medium border transition-colors duration-150 ${FOCUS} ${activeTab === t.id
-                  ? 'bg-white text-[#1D2025] border-white'
-                  : 'bg-white/[0.035] hover:bg-white/[0.07] text-white/65 hover:text-white border-white/10'
+                ? 'bg-white text-[#1D2025] border-white'
+                : 'bg-white/[0.035] hover:bg-white/[0.07] text-white/65 hover:text-white border-white/10'
                 }`}
             >
               {t.label}
@@ -385,10 +385,10 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                               onClick={() => setSelectedDetail({ channel: ch, prog: p })}
                               style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
                               className={`absolute top-1.5 bottom-1.5 rounded-xl px-2.5 py-1.5 text-left overflow-hidden border transition-colors duration-150 flex flex-col justify-between ${FOCUS} ${isLive
-                                  ? 'bg-[#7FC8A0]/[0.16] border-[#7FC8A0]/70 hover:bg-[#7FC8A0]/[0.20] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
-                                  : isPast
-                                    ? 'bg-white/[0.018] border-white/[0.045] opacity-42 hover:opacity-70'
-                                    : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.08] hover:border-white/22'
+                                ? 'bg-[#7FC8A0]/[0.16] border-[#7FC8A0]/70 hover:bg-[#7FC8A0]/[0.20] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
+                                : isPast
+                                  ? 'bg-white/[0.018] border-white/[0.045] opacity-42 hover:opacity-70'
+                                  : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.08] hover:border-white/22'
                                 }`}
                             >
                               {isLive && (
@@ -562,8 +562,8 @@ export const TVGuideGrid: React.FC<TVGuideGridProps> = ({
                   <button
                     onClick={() => onToggleReminder(selectedDetail.channel, selectedDetail.prog)}
                     className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-medium border transition-colors ${FOCUS} ${isReminded(selectedDetail.prog.id)
-                        ? 'bg-white text-[#1D2025] border-white'
-                        : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/15'
+                      ? 'bg-white text-[#1D2025] border-white'
+                      : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/15'
                       }`}
                   >
                     {isReminded(selectedDetail.prog.id) ? (
