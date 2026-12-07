@@ -7,6 +7,7 @@
    ========================================================================== */
 
 @layer base {
+
   *,
   *::before,
   *::after {
@@ -117,17 +118,15 @@
    * A clear fallback focus style for controls that do not define one.
    * Component-specific Tailwind focus rings can still override this.
    */
-  :where(
-      button,
-      a,
-      input,
-      select,
-      textarea,
-      [role='button'],
-      [role='tab'],
-      [role='option'],
-      [tabindex]:not([tabindex='-1'])
-    ):focus-visible {
+  :where(button,
+    a,
+    input,
+    select,
+    textarea,
+    [role='button'],
+    [role='tab'],
+    [role='option'],
+    [tabindex]:not([tabindex='-1'])):focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 3px;
   }
@@ -136,16 +135,14 @@
   .remote-focused,
   .remote-focused:focus,
   .remote-focused:focus-visible {
-    outline: 2px solid #00ff88 !important;
+    outline: 2px solid rgba(255, 255, 255, 0.95) !important;
     outline-offset: 2px !important;
     box-shadow:
-      0 0 0 3px rgba(0, 255, 136, 0.22),
-      0 0 18px rgba(0, 255, 136, 0.42) !important;
-    transform: scale(1.015);
+      0 0 0 3px rgba(255, 255, 255, 0.16),
+      0 0 14px rgba(255, 255, 255, 0.24) !important;
     position: relative;
     z-index: 25;
     transition:
-      transform var(--motion-fast) var(--motion-ease),
       box-shadow var(--motion-fast) ease,
       outline-color var(--motion-fast) ease;
   }
@@ -167,22 +164,16 @@
   min-height: 100dvh;
   background-color: var(--app-bg);
   background-image:
-    radial-gradient(
-      ellipse 72% 56% at 10% 5%,
+    radial-gradient(ellipse 72% 56% at 10% 5%,
       rgba(52, 91, 94, 0.17) 0%,
-      transparent 66%
-    ),
-    radial-gradient(
-      ellipse 68% 50% at 92% 8%,
+      transparent 66%),
+    radial-gradient(ellipse 68% 50% at 92% 8%,
       rgba(122, 84, 49, 0.14) 0%,
-      transparent 68%
-    ),
-    linear-gradient(
-      180deg,
+      transparent 68%),
+    linear-gradient(180deg,
       #1b1c1b 0%,
       var(--app-bg) 44%,
-      var(--app-bg-deep) 100%
-    );
+      var(--app-bg-deep) 100%);
   background-repeat: no-repeat;
   background-size: cover;
 }
@@ -242,10 +233,7 @@
  * Mobile gets a nearly opaque surface for better performance and readability.
  */
 @media (min-width: 768px) {
-  @supports (
-    (backdrop-filter: blur(1px)) or
-      (-webkit-backdrop-filter: blur(1px))
-  ) {
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass-surface {
       background: rgba(38, 39, 38, 0.82);
       backdrop-filter: blur(18px) saturate(112%);
@@ -551,6 +539,7 @@ input[type='range'].tv-slider:disabled {
 }
 
 @media (forced-colors: active) {
+
   .glass-surface,
   .glass-panel,
   .glass-dock {
@@ -560,17 +549,15 @@ input[type='range'].tv-slider:disabled {
     forced-color-adjust: auto;
   }
 
-  :where(
-      button,
-      a,
-      input,
-      select,
-      textarea,
-      [role='button'],
-      [role='tab'],
-      [role='option'],
-      [tabindex]:not([tabindex='-1'])
-    ):focus-visible {
+  :where(button,
+    a,
+    input,
+    select,
+    textarea,
+    [role='button'],
+    [role='tab'],
+    [role='option'],
+    [tabindex]:not([tabindex='-1'])):focus-visible {
     outline: 3px solid Highlight;
   }
 }

@@ -291,6 +291,7 @@ export function useTVNavigation({
 }: TVNavigationOptions) {
   const remoteFocusedElRef = useRef<HTMLElement | null>(null);
   const lastCursorElRef = useRef<HTMLElement | null>(null);
+  const applyingFocusRef = useRef(false);
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
   const onChannelSurfRef = useRef(onChannelSurf);
@@ -322,7 +323,12 @@ export function useTVNavigation({
       el.classList.add('remote-focused');
       remoteFocusedElRef.current = el;
       lastCursorElRef.current = el;
-      el.focus({ preventScroll: true });
+      applyingFocusRef.current = true;
+      try {
+        el.focus({ preventScroll: true });
+      } finally {
+        applyingFocusRef.current = false;
+      }
 
       if (scroll) {
         try {
@@ -335,6 +341,16 @@ export function useTVNavigation({
       if (getZone(el) === 'player') {
         window.dispatchEvent(new CustomEvent('snv-tv-wake-osd'));
       }
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      if (applyingFocusRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || target === document.body || target === document.documentElement) return;
+      if (remoteFocusedElRef.current && remoteFocusedElRef.current !== target) {
+        clearRemoteHighlight();
+      }
+      lastCursorElRef.current = target;
     };
 
     // Mouse / Touch harmony: clicking updates cursor position without breaking arrow continuity
@@ -514,11 +530,14 @@ export function useTVNavigation({
     };
 
     window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       clearRemoteHighlight();
       window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, []);
 }
+
