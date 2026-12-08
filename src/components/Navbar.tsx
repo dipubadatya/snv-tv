@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Search, Settings, X, ChevronDown, Loader2, Check, RefreshCw, Lock } from 'lucide-react';
 import { CategorySelection, PlaylistSourceId, PlaylistSourceInfo, ViewMode } from '../types';
 import { isPaidSource } from '../utils/accessCode';
+import { LiveUsers } from './LiveUsers';
 
 interface NavbarProps {
   viewMode: ViewMode;
@@ -102,16 +103,22 @@ const IconButton: React.FC<{
     onClick={onClick}
     aria-label={label}
     title={label}
-    className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/75 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white ${FOCUS} ${className}`}
+    className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white/70 transition-colors duration-150 hover:bg-white/[0.07] hover:text-white sm:h-10 sm:w-10 ${FOCUS} ${className}`}
   >
     {children}
   </button>
 );
 
-const StatusDot: React.FC<{ ok: boolean; selected?: boolean }> = ({ ok, selected }) => (
+const StatusDot: React.FC<{ ok: boolean; selected?: boolean; size?: 'sm' | 'md' }> = ({
+  ok,
+  selected,
+  size = 'md',
+}) => (
   <span
     aria-hidden="true"
-    className={`h-[8px] w-[8px] shrink-0 rounded-full ${selected ? 'ring-2 ring-black/10' : ''}`}
+    className={`${size === 'sm' ? 'h-[6.5px] w-[6.5px]' : 'h-[8px] w-[8px]'} shrink-0 rounded-full ${
+      selected ? 'ring-2 ring-black/10' : ''
+    }`}
     style={{ background: ok ? OK : WARN }}
   />
 );
@@ -354,9 +361,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header data-nav-zone="navbar" className="z-40 w-full shrink-0 select-none">
       <NavbarStyles />
 
-      <div className="mx-auto flex h-16 max-w-[1920px] items-center gap-3 px-4 sm:h-[72px] sm:px-6 lg:px-10">
-        {/* LEFT: SNV TV */}
-        <div className="flex min-w-0 flex-1 items-center gap-3 md:flex-none md:basis-[240px] lg:basis-[280px]">
+      <div className="mx-auto flex h-14 max-w-[1920px] items-center justify-between gap-3 px-4 sm:h-[72px] sm:px-6 lg:px-10">
+        {/* LEFT: SNV TV, IST Clock & Viewer Count */}
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:basis-[300px] lg:basis-[340px]">
           <button
             type="button"
             onClick={() => onViewModeChange('live')}
@@ -371,25 +378,29 @@ export const Navbar: React.FC<NavbarProps> = ({
             </span>
           </button>
 
-          <span aria-hidden="true" className="hidden h-6 w-px bg-white/[0.12] sm:block" />
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-white/[0.10]" />
 
           <button
             type="button"
             onClick={() => onViewModeChange('live')}
             aria-label="Go to Live TV"
-            className={`hidden items-baseline gap-2.5 rounded-lg text-left sm:flex ${FOCUS}`}
+            className={`hidden shrink-0 items-baseline gap-2 rounded-lg text-left sm:flex ${FOCUS}`}
           >
-            <span className="text-[17px] font-medium tabular-nums tracking-[-0.02em] text-white sm:text-[19px]">
+            <span className="text-[16px] font-medium tabular-nums tracking-[-0.02em] text-white/88 sm:text-[18px]">
               {formatClockIST(nowMs)}
             </span>
-            <span className="hidden text-[14px] text-white/45 xl:inline">
+            <span className="hidden text-[13.5px] text-white/42 2xl:inline">
               {formatDateIST(nowMs)}
             </span>
           </button>
+
+          <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-white/[0.10] sm:block" />
+
+          <LiveUsers />
         </div>
 
-        {/* CENTRE: tabs */}
-        <nav aria-label="Main" className="hidden flex-1 justify-center md:flex">
+        {/* CENTRE: Navigation Tabs */}
+        <nav aria-label="Main" className="hidden shrink-0 justify-center md:flex">
           <div
             ref={navRef}
             role="tablist"
@@ -398,10 +409,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             {pill && (
               <span
                 aria-hidden="true"
-                className={`absolute bottom-1 left-0 top-1 rounded-full bg-white ${pillReady
-                  ? 'motion-safe:transition-[transform,width] motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.2,0.8,0.2,1)]'
-                  : ''
-                  }`}
+                className={`absolute bottom-1 left-0 top-1 rounded-full bg-white ${
+                  pillReady
+                    ? 'motion-safe:transition-[transform,width] motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.2,0.8,0.2,1)]'
+                    : ''
+                }`}
                 style={{ width: pill.w, transform: `translateX(${pill.x}px)` }}
               />
             )}
@@ -421,8 +433,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   tabIndex={0}
                   onClick={() => onViewModeChange(item.id)}
                   onKeyDown={(e) => onTabKeyDown(e, i)}
-                  className={`relative z-10 h-9 rounded-full px-5 text-[15px] transition-colors duration-200 ${FOCUS} ${active ? 'font-semibold text-[#14161A]' : 'font-medium text-white/65 hover:text-white'
-                    }`}
+                  className={`relative z-10 h-9 rounded-full px-5 text-[15px] transition-colors duration-200 ${FOCUS} ${
+                    active ? 'font-semibold text-[#14161A]' : 'font-medium text-white/65 hover:text-white'
+                  }`}
                 >
                   {item.label}
                 </button>
@@ -431,9 +444,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </nav>
 
-        {/* RIGHT: server, category, search, settings */}
-        <div className="flex shrink-0 items-center justify-end gap-1 md:basis-[240px] md:gap-2 lg:basis-[280px]">
-          {/* Server: always visible */}
+        {/* RIGHT: Server, Category, Search, Settings */}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1 md:basis-[300px] md:gap-1.5 lg:basis-[340px]">
+          {/* Borderless, sleek server selector */}
           <div ref={serverRef} className="relative">
             <button
               ref={serverButtonRef}
@@ -444,30 +457,33 @@ export const Navbar: React.FC<NavbarProps> = ({
               }}
               aria-haspopup="listbox"
               aria-expanded={serverOpen}
-              aria-label={`Server ${current?.name ?? 'Server'}, ${current?.ok ? 'online' : 'offline'
-                }. Tap to change`}
+              aria-label={`Server ${current?.name ?? 'Server'}, ${
+                current?.ok ? 'online' : 'offline'
+              }. Tap to change`}
               title={`Server: ${current?.name ?? 'Server'}`}
-              className={`flex h-10 max-w-[112px] items-center gap-2 rounded-full border border-white/[0.11] bg-white/[0.045] pl-3 pr-2 text-[14px] font-medium text-white/88 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white sm:max-w-[158px] ${FOCUS} ${serverOpen ? 'bg-white/[0.10] text-white' : ''
-                }`}
+              className={`flex h-9 max-w-[116px] items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium tracking-[-0.01em] text-white/85 transition-colors duration-150 hover:bg-white/[0.07] hover:text-white sm:max-w-[160px] ${FOCUS} ${
+                serverOpen ? 'bg-white/[0.08] text-white' : ''
+              }`}
             >
               {switchingSource || refreshing ? (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/70" />
               ) : (
-                <StatusDot ok={Boolean(current?.ok)} />
+                <StatusDot ok={Boolean(current?.ok)} size="sm" />
               )}
 
               <span className="min-w-0 truncate">{current?.short ?? 'Server'}</span>
 
               <ChevronDown
-                className={`h-4 w-4 shrink-0 text-white/48 transition-transform duration-200 ${serverOpen ? 'rotate-180 text-white/78' : ''
-                  }`}
+                className={`h-3.5 w-3.5 shrink-0 text-white/45 transition-transform duration-200 ${
+                  serverOpen ? 'rotate-180 text-white/80' : ''
+                }`}
               />
             </button>
 
             {serverOpen && (
               <div
                 data-nav-trap="true"
-                className="snv-server-menu fixed left-3 right-3 top-[calc(4rem+env(safe-area-inset-top))] z-[90] max-h-[min(430px,calc(100dvh-5.5rem))] overflow-hidden rounded-2xl border border-white/[0.12] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.95)] sm:absolute sm:left-auto sm:right-0 sm:top-[calc(100%+10px)] sm:w-[340px] sm:max-h-[min(430px,70dvh)]"
+                className="snv-server-menu fixed left-3 right-3 top-[calc(3.75rem+env(safe-area-inset-top))] z-[90] max-h-[min(430px,calc(100dvh-5.5rem))] overflow-hidden rounded-2xl border border-white/[0.12] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.95)] sm:absolute sm:left-auto sm:right-0 sm:top-[calc(100%+10px)] sm:w-[340px] sm:max-h-[min(430px,70dvh)]"
               >
                 <span
                   aria-hidden="true"
@@ -515,12 +531,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                           onSelectSource(s.id);
                           setServerOpen(false);
                         }}
-                        className={`group relative flex min-h-[60px] w-full items-center gap-3 rounded-2xl border px-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${selected
-                          ? 'border-white bg-white text-[#1D2025]'
-                          : s.locked
-                            ? 'border-transparent bg-white/[0.015] text-white/60 opacity-60 hover:border-white/[0.12] hover:bg-white/[0.055] hover:opacity-85'
-                            : 'border-transparent bg-white/[0.025] text-white/88 hover:border-white/[0.12] hover:bg-white/[0.075]'
-                          }`}
+                        className={`group relative flex min-h-[60px] w-full items-center gap-3 rounded-2xl border px-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${
+                          selected
+                            ? 'border-white bg-white text-[#1D2025]'
+                            : s.locked
+                              ? 'border-transparent bg-white/[0.015] text-white/60 opacity-60 hover:border-white/[0.12] hover:bg-white/[0.055] hover:opacity-85'
+                              : 'border-transparent bg-white/[0.025] text-white/88 hover:border-white/[0.12] hover:bg-white/[0.075]'
+                        }`}
                       >
                         {selected && (
                           <span
@@ -530,8 +547,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                         )}
 
                         <span
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${selected ? 'bg-[#1D2025]/[0.08]' : 'bg-white/[0.06]'
-                            }`}
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                            selected ? 'bg-[#1D2025]/[0.08]' : 'bg-white/[0.06]'
+                          }`}
                         >
                           {s.locked ? (
                             <Lock className="h-3.5 w-3.5 text-white/55" />
@@ -541,25 +559,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                         </span>
 
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="flex min-w-0 items-center gap-1.5">
                             <span
-                              className={`truncate text-[14.5px] font-semibold tracking-[-0.005em] ${selected ? 'text-[#1D2025]' : 'text-white/92'
-                                }`}
+                              className={`truncate text-[14.5px] font-semibold tracking-[-0.005em] ${
+                                selected ? 'text-[#1D2025]' : 'text-white/92'
+                              }`}
                             >
                               {s.name}
                             </span>
                             <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${selected
-                                ? 'bg-[#1D2025]/10 text-[#1D2025]/75'
-                                : 'bg-white/[0.08] text-white/55'
-                                }`}
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                selected
+                                  ? 'bg-[#1D2025]/10 text-[#1D2025]/75'
+                                  : 'bg-white/[0.08] text-white/55'
+                              }`}
                             >
                               {s.short}
                             </span>
                           </span>
                           <span
-                            className={`mt-0.5 block truncate text-[12.5px] ${selected ? 'text-[#1D2025]/62' : 'text-white/48'
-                              }`}
+                            className={`mt-0.5 block truncate text-[12.5px] ${
+                              selected ? 'text-[#1D2025]/62' : 'text-white/48'
+                            }`}
                           >
                             {s.locked
                               ? s.subtitle || 'Locked'
@@ -584,18 +605,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             type="button"
             onClick={onToggleCategoryDrawer}
             aria-label={`Change category. Now showing ${activeCategory.label}`}
-            className={`hidden h-10 max-w-[170px] items-center gap-1.5 rounded-full border border-white/10 pl-4 pr-3 text-[14px] font-medium text-white/85 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white xl:inline-flex ${FOCUS}`}
+            className={`hidden h-9 max-w-[170px] items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-white/75 transition-colors duration-150 hover:bg-white/[0.07] hover:text-white xl:inline-flex ${FOCUS}`}
           >
             <span className="truncate">{activeCategory.label}</span>
-            <ChevronDown className="h-4 w-4 shrink-0 text-white/45" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-white/45" />
           </button>
+
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/[0.10]" />
 
           {/* Desktop search */}
           <div
-            className={`relative hidden h-10 items-center overflow-hidden rounded-full border transition-[width,background-color,border-color] duration-200 ease-out md:flex ${searchExpanded
-              ? 'w-56 border-white/15 bg-white/[0.06] xl:w-64'
-              : 'w-10 border-transparent bg-transparent hover:bg-white/[0.08]'
-              }`}
+            className={`relative hidden h-10 items-center overflow-hidden rounded-full border transition-[width,background-color,border-color] duration-200 ease-out md:flex ${
+              searchExpanded
+                ? 'w-56 border-white/15 bg-white/[0.06] xl:w-64'
+                : 'w-10 border-transparent bg-transparent hover:bg-white/[0.07]'
+            }`}
           >
             <button
               type="button"
@@ -603,7 +627,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               aria-label="Search (press /)"
               title="Search (press /)"
               tabIndex={searchExpanded ? -1 : 0}
-              className={`absolute left-0 top-0 flex h-10 w-10 items-center justify-center rounded-full text-white/75 hover:text-white ${FOCUS}`}
+              className={`absolute left-0 top-0 flex h-10 w-10 items-center justify-center rounded-full text-white/70 hover:text-white ${FOCUS}`}
             >
               <Search className="h-[18px] w-[18px]" />
             </button>
@@ -626,8 +650,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               tabIndex={searchExpanded ? 0 : -1}
               placeholder="Channels or shows"
               aria-label="Search channels or shows"
-              className={`h-full w-full bg-transparent pl-10 pr-9 text-[15px] text-white outline-none placeholder:text-white/35 transition-opacity duration-150 ${searchExpanded ? 'opacity-100' : 'pointer-events-none opacity-0'
-                }`}
+              className={`h-full w-full bg-transparent pl-10 pr-9 text-[15px] text-white outline-none placeholder:text-white/35 transition-opacity duration-150 ${
+                searchExpanded ? 'opacity-100' : 'pointer-events-none opacity-0'
+              }`}
             />
 
             {searchQuery && (
@@ -657,7 +682,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <Settings className="h-[18px] w-[18px]" />
             {reminderCount > 0 && (
-              <span className="absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-white px-1 text-[11px] font-semibold tabular-nums text-[#14161A]">
+              <span className="absolute right-0.5 top-0.5 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-white px-1 text-[10.5px] font-semibold tabular-nums text-[#14161A]">
                 {reminderCount > 9 ? '9+' : reminderCount}
               </span>
             )}

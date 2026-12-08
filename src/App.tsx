@@ -13,6 +13,7 @@ import {
   Reminder,
   ToastMessage,
 } from './types';
+import { LiveUsers } from './components/LiveUsers';
 import { Navbar } from './components/Navbar';
 import { SnvIntro } from './components/SnvIntro';
 import { CategorySidebar } from './components/CategorySidebar';
