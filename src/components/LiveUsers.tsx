@@ -1,5 +1,3 @@
-
-
 import React, { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 
@@ -7,46 +5,131 @@ interface LiveUsersProps {
   className?: string;
 }
 
+const DEFAULT_PING_ENDPOINT = '/api/ping';
+const PING_INTERVAL_MS = 25000;
+
+let fallbackRuntimeUid = '';
+
+function getOrCreateViewerId(): string {
+  try {
+    let uid = localStorage.getItem('snv_uid');
+    if (!uid) {
+      uid =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem('snv_uid', uid);
+    }
+    return uid;
+  } catch {
+    if (!fallbackRuntimeUid) {
+      fallbackRuntimeUid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    }
+    return fallbackRuntimeUid;
+  }
+}
+
+function resolveConfiguredPingUrl(): string {
+  const raw =
+    import.meta.env.VITE_PING_URL ||
+    (import.meta.env as Record<string, string | undefined>).PING_URL ||
+    '';
+  const cleaned = typeof raw === 'string' ? raw.trim().replace(/^['"]|['"]$/g, '') : '';
+  return cleaned || DEFAULT_PING_ENDPOINT;
+}
+
+function extractOnlineCount(payload: unknown): number | null {
+  if (typeof payload === 'number' && Number.isFinite(payload)) {
+    return Math.max(1, Math.floor(payload));
+  }
+  if (typeof payload === 'string' && /^\d+$/.test(payload.trim())) {
+    return Math.max(1, Number(payload.trim()));
+  }
+  if (!payload || typeof payload !== 'object') return null;
+
+  const obj = payload as Record<string, unknown>;
+  for (const key of ['online', 'count', 'viewers', 'active', 'users', 'total']) {
+    const val = obj[key];
+    const num = typeof val === 'number' ? val : typeof val === 'string' ? Number(val) : NaN;
+    if (Number.isFinite(num) && num >= 0) {
+      return Math.max(1, Math.floor(num));
+    }
+  }
+  return null;
+}
+
+function buildPingRequestUrl(baseUrl: string, uid: string, leave = false): string {
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  const leavePart = leave ? '&leave=1' : '';
+  return `${baseUrl}${sep}uid=${encodeURIComponent(uid)}${leavePart}`;
+}
+
 export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
   const [online, setOnline] = useState<number>(1);
 
   useEffect(() => {
-    const pingUrl = import.meta.env.VITE_PING_URL;
-    if (!pingUrl) return;
+    let cancelled = false;
+    const configuredUrl = resolveConfiguredPingUrl();
+    const uid = getOrCreateViewerId();
 
-    let uid = localStorage.getItem('snv_uid');
-    if (!uid) {
-      uid = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      localStorage.setItem('snv_uid', uid);
-    }
-
-    const sendPing = async () => {
-      if (document.visibilityState === 'hidden') return;
+    const fetchCount = async (targetUrl: string): Promise<number | null> => {
+      const res = await fetch(buildPingRequestUrl(targetUrl, uid), {
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const text = await res.text();
       try {
-        const sep = pingUrl.includes('?') ? '&' : '?';
-        const res = await fetch(`${pingUrl}${sep}uid=${uid}`, { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data?.online === 'number') {
-            setOnline(Math.max(1, data.online));
-          }
+        return extractOnlineCount(JSON.parse(text));
+      } catch {
+        return extractOnlineCount(text);
+      }
+    };
+
+    const sendPing = async (force = false) => {
+      if (!force && document.visibilityState === 'hidden') return;
+      try {
+        let count = await fetchCount(configuredUrl).catch(() => null);
+        if (count === null && configuredUrl !== DEFAULT_PING_ENDPOINT) {
+          count = await fetchCount(DEFAULT_PING_ENDPOINT).catch(() => null);
+        }
+        if (!cancelled && count !== null) {
+          setOnline(count);
         }
       } catch {
         // Ignore transient network errors
       }
     };
 
-    sendPing();
-    const timer = setInterval(sendPing, 45000);
+    sendPing(true);
+    const timer = window.setInterval(() => sendPing(false), PING_INTERVAL_MS);
 
     const handleVisible = () => {
-      if (document.visibilityState === 'visible') sendPing();
+      if (document.visibilityState === 'visible') {
+        sendPing(true);
+      }
     };
+
+    const handleLeave = () => {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon(buildPingRequestUrl(DEFAULT_PING_ENDPOINT, uid, true));
+          if (configuredUrl !== DEFAULT_PING_ENDPOINT) {
+            navigator.sendBeacon(buildPingRequestUrl(configuredUrl, uid, true));
+          }
+        }
+      } catch {
+        // ignore beacon errors
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisible);
+    window.addEventListener('pagehide', handleLeave);
 
     return () => {
-      clearInterval(timer);
+      cancelled = true;
+      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('pagehide', handleLeave);
     };
   }, []);
 

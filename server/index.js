@@ -484,6 +484,89 @@ async function fetchAndParseSourceMode(requestedMode = DEFAULT_SOURCE_ID, force 
 
 // --- API ROUTES ---
 
+const VIEWER_TTL_MS = 90 * 1000;
+const activeViewers = new Map(); // uid -> lastSeenMs
+
+function pruneStaleViewers(now = Date.now()) {
+  for (const [uid, lastSeen] of activeViewers.entries()) {
+    if (now - lastSeen > VIEWER_TTL_MS) {
+      activeViewers.delete(uid);
+    }
+  }
+}
+
+async function trackViewerInSharedRedis(uid, isLeave, now) {
+  const restUrl = (
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.KV_REST_API_URL ||
+    ''
+  ).trim().replace(/\/+$/, '');
+  const restToken = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.KV_REST_API_TOKEN ||
+    ''
+  ).trim();
+  if (!restUrl || !restToken) return null;
+
+  const key = 'snv:live_viewers';
+  const cutoff = String(now - VIEWER_TTL_MS);
+  const commands = [
+    isLeave ? ['ZREM', key, uid] : ['ZADD', key, String(now), uid],
+    ['ZREMRANGEBYSCORE', key, '-inf', cutoff],
+    ['ZCARD', key],
+    ['EXPIRE', key, '300'],
+  ];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(`${restUrl}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${restToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(commands),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const count = Number(data?.[2]?.result);
+    return Number.isFinite(count) ? Math.max(isLeave ? 0 : 1, count) : null;
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
+async function handleLivePing(req, res) {
+  const now = Date.now();
+  const rawUid = String(req.query.uid || req.body?.uid || '').trim().slice(0, 80);
+  const uid = rawUid || `anon_${req.ip || 'client'}`;
+  const isLeave =
+    req.query.leave === '1' ||
+    req.query.leave === 'true' ||
+    req.body?.leave === '1' ||
+    req.body?.leave === true;
+
+  pruneStaleViewers(now);
+  if (isLeave) {
+    activeViewers.delete(uid);
+  } else {
+    activeViewers.set(uid, now);
+  }
+
+  const sharedCount = await trackViewerInSharedRedis(uid, isLeave, now);
+  const online = sharedCount !== null ? sharedCount : Math.max(isLeave ? 0 : 1, activeViewers.size);
+
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ ok: true, online });
+}
+
+app.get('/api/ping', handleLivePing);
+app.post('/api/ping', handleLivePing);
+
 app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
