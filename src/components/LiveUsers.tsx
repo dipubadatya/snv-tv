@@ -5,8 +5,9 @@ interface LiveUsersProps {
   className?: string;
 }
 
-const DEFAULT_PING_ENDPOINT = '/api/ping';
-const PING_INTERVAL_MS = 25000;
+// Fallback direct worker endpoint 
+const FALLBACK_PING_ENDPOINT = import.meta.env.VITE_PING_URL;
+const PING_INTERVAL_MS = 20000;
 
 let fallbackRuntimeUid = '';
 
@@ -17,13 +18,13 @@ function getOrCreateViewerId(): string {
       uid =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
-          : Math.random().toString(36).slice(2) + Date.now().toString(36);
+          : 'u_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
       localStorage.setItem('snv_uid', uid);
     }
     return uid;
   } catch {
     if (!fallbackRuntimeUid) {
-      fallbackRuntimeUid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      fallbackRuntimeUid = 'u_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
     }
     return fallbackRuntimeUid;
   }
@@ -35,7 +36,7 @@ function resolveConfiguredPingUrl(): string {
     (import.meta.env as Record<string, string | undefined>).PING_URL ||
     '';
   const cleaned = typeof raw === 'string' ? raw.trim().replace(/^['"]|['"]$/g, '') : '';
-  return cleaned || DEFAULT_PING_ENDPOINT;
+  return cleaned || FALLBACK_PING_ENDPOINT;
 }
 
 function extractOnlineCount(payload: unknown): number | null {
@@ -61,7 +62,8 @@ function extractOnlineCount(payload: unknown): number | null {
 function buildPingRequestUrl(baseUrl: string, uid: string, leave = false): string {
   const sep = baseUrl.includes('?') ? '&' : '?';
   const leavePart = leave ? '&leave=1' : '';
-  return `${baseUrl}${sep}uid=${encodeURIComponent(uid)}${leavePart}`;
+  // &_t=Date.now() cache-busting 
+  return `${baseUrl}${sep}uid=${encodeURIComponent(uid)}${leavePart}&_t=${Date.now()}`;
 }
 
 export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
@@ -75,6 +77,7 @@ export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
     const fetchCount = async (targetUrl: string): Promise<number | null> => {
       const res = await fetch(buildPingRequestUrl(targetUrl, uid), {
         cache: 'no-store',
+        headers: { Accept: 'application/json' },
       });
       if (!res.ok) return null;
       const text = await res.text();
@@ -89,8 +92,8 @@ export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
       if (!force && document.visibilityState === 'hidden') return;
       try {
         let count = await fetchCount(configuredUrl).catch(() => null);
-        if (count === null && configuredUrl !== DEFAULT_PING_ENDPOINT) {
-          count = await fetchCount(DEFAULT_PING_ENDPOINT).catch(() => null);
+        if (count === null && configuredUrl !== FALLBACK_PING_ENDPOINT) {
+          count = await fetchCount(FALLBACK_PING_ENDPOINT).catch(() => null);
         }
         if (!cancelled && count !== null) {
           setOnline(count);
@@ -112,10 +115,7 @@ export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
     const handleLeave = () => {
       try {
         if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-          navigator.sendBeacon(buildPingRequestUrl(DEFAULT_PING_ENDPOINT, uid, true));
-          if (configuredUrl !== DEFAULT_PING_ENDPOINT) {
-            navigator.sendBeacon(buildPingRequestUrl(configuredUrl, uid, true));
-          }
+          navigator.sendBeacon(buildPingRequestUrl(configuredUrl, uid, true));
         }
       } catch {
         // ignore beacon errors
