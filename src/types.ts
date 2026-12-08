@@ -139,6 +139,7 @@ export interface ToastMessage {
   title: string;
   subtitle?: string;
   tone?: 'info' | 'success' | 'warning' | 'live';
+  durationMs?: number;
   actionLabel?: string;
   onAction?: () => void;
 }
