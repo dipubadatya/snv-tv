@@ -110,8 +110,8 @@ PLAYLIST_SNV_ULTRA=https://your-playlist-host.example/playlist-s2.m3u
 PLAYLIST_SNV_AUTO=https://your-playlist-host.example/playlist-s3.m3u
 
 # Free-to-Air Playlists (f1, f2)
-PLAYLIST_FREE_INDIA=https://iptv-org.github.io/iptv/countries/in.m3u
-PLAYLIST_FREE_HINDI=https://iptv-org.github.io/iptv/languages/hin.m3u
+PLAYLIST_FREE_INDIA=
+PLAYLIST_FREE_HINDI=
 
 # Access Code to unlock Server 1, 2 & 3 on the client
 VITE_ACCESS_CODE=your_secret_code
