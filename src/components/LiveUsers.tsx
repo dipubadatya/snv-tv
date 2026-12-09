@@ -5,21 +5,17 @@ interface LiveUsersProps {
   className?: string;
 }
 
-// Fallback direct worker endpoint 
-const FALLBACK_PING_ENDPOINT = import.meta.env.VITE_PING_URL;
-const PING_INTERVAL_MS = 20000;
-
 let fallbackRuntimeUid = '';
 
 function getOrCreateViewerId(): string {
   try {
-    let uid = localStorage.getItem('snv_uid');
+    let uid = sessionStorage.getItem('snv_uid');
     if (!uid) {
       uid =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : 'u_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-      localStorage.setItem('snv_uid', uid);
+      sessionStorage.setItem('snv_uid', uid);
     }
     return uid;
   } catch {
@@ -30,40 +26,17 @@ function getOrCreateViewerId(): string {
   }
 }
 
-function resolveConfiguredPingUrl(): string {
-  const raw =
-    import.meta.env.VITE_PING_URL ||
-    (import.meta.env as Record<string, string | undefined>).PING_URL ||
-    '';
-  const cleaned = typeof raw === 'string' ? raw.trim().replace(/^['"]|['"]$/g, '') : '';
-  return cleaned || FALLBACK_PING_ENDPOINT;
-}
+function resolveSupabaseConfig(): { url: string; key: string } {
+  const env = import.meta.env as Record<string, string | undefined>;
+  const url = (env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  const key = (
+    env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    env.VITE_SUPABASE_ANON_KEY ||
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    ''
+  ).trim();
 
-function extractOnlineCount(payload: unknown): number | null {
-  if (typeof payload === 'number' && Number.isFinite(payload)) {
-    return Math.max(1, Math.floor(payload));
-  }
-  if (typeof payload === 'string' && /^\d+$/.test(payload.trim())) {
-    return Math.max(1, Number(payload.trim()));
-  }
-  if (!payload || typeof payload !== 'object') return null;
-
-  const obj = payload as Record<string, unknown>;
-  for (const key of ['online', 'count', 'viewers', 'active', 'users', 'total']) {
-    const val = obj[key];
-    const num = typeof val === 'number' ? val : typeof val === 'string' ? Number(val) : NaN;
-    if (Number.isFinite(num) && num >= 0) {
-      return Math.max(1, Math.floor(num));
-    }
-  }
-  return null;
-}
-
-function buildPingRequestUrl(baseUrl: string, uid: string, leave = false): string {
-  const sep = baseUrl.includes('?') ? '&' : '?';
-  const leavePart = leave ? '&leave=1' : '';
-  // &_t=Date.now() cache-busting 
-  return `${baseUrl}${sep}uid=${encodeURIComponent(uid)}${leavePart}&_t=${Date.now()}`;
+  return { url, key };
 }
 
 export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
@@ -71,65 +44,78 @@ export const LiveUsers: React.FC<LiveUsersProps> = ({ className = '' }) => {
 
   useEffect(() => {
     let cancelled = false;
-    const configuredUrl = resolveConfiguredPingUrl();
+    let activeChannel: any = null;
+    let supabaseClient: any = null;
+
+    const { url, key } = resolveSupabaseConfig();
     const uid = getOrCreateViewerId();
 
-    const fetchCount = async (targetUrl: string): Promise<number | null> => {
-      const res = await fetch(buildPingRequestUrl(targetUrl, uid), {
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) return null;
-      const text = await res.text();
+    const connectRealtime = async () => {
+      if (!url || !key) return;
       try {
-        return extractOnlineCount(JSON.parse(text));
-      } catch {
-        return extractOnlineCount(text);
-      }
-    };
+        const sdkUrl = 'https://esm.sh/@supabase/supabase-js@2.49.1';
+        const mod: any = await import(/* @vite-ignore */ sdkUrl);
+        if (cancelled || !mod?.createClient) return;
 
-    const sendPing = async (force = false) => {
-      if (!force && document.visibilityState === 'hidden') return;
-      try {
-        let count = await fetchCount(configuredUrl).catch(() => null);
-        if (count === null && configuredUrl !== FALLBACK_PING_ENDPOINT) {
-          count = await fetchCount(FALLBACK_PING_ENDPOINT).catch(() => null);
-        }
-        if (!cancelled && count !== null) {
-          setOnline(count);
-        }
+        supabaseClient = mod.createClient(url, key, {
+          auth: { persistSession: false },
+          realtime: { params: { eventsPerSecond: 10 } },
+        });
+
+        activeChannel = supabaseClient.channel('snv_tv_realtime_viewers', {
+          config: {
+            presence: { key: uid },
+          },
+        });
+
+        const syncCount = () => {
+          if (cancelled || !activeChannel) return;
+          try {
+            const state = activeChannel.presenceState();
+            const total = Object.keys(state).length;
+            setOnline(Math.max(1, total));
+          } catch {
+            // ignore state read errors
+          }
+        };
+
+        activeChannel
+          .on('presence', { event: 'sync' }, syncCount)
+          .on('presence', { event: 'join' }, syncCount)
+          .on('presence', { event: 'leave' }, syncCount)
+          .subscribe(async (status: string) => {
+            if (status === 'SUBSCRIBED' && !cancelled) {
+              await activeChannel.track({ online_at: Date.now() });
+            }
+          });
       } catch {
         // Ignore transient network errors
       }
     };
 
-    sendPing(true);
-    const timer = window.setInterval(() => sendPing(false), PING_INTERVAL_MS);
-
-    const handleVisible = () => {
-      if (document.visibilityState === 'visible') {
-        sendPing(true);
-      }
-    };
+    connectRealtime();
 
     const handleLeave = () => {
       try {
-        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-          navigator.sendBeacon(buildPingRequestUrl(configuredUrl, uid, true));
+        if (activeChannel) {
+          activeChannel.untrack();
+        }
+        if (supabaseClient && activeChannel) {
+          supabaseClient.removeChannel(activeChannel);
         }
       } catch {
-        // ignore beacon errors
+        // ignore cleanup errors
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisible);
     window.addEventListener('pagehide', handleLeave);
+    window.addEventListener('beforeunload', handleLeave);
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisible);
       window.removeEventListener('pagehide', handleLeave);
+      window.removeEventListener('beforeunload', handleLeave);
+      handleLeave();
     };
   }, []);
 
