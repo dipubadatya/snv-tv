@@ -35,8 +35,8 @@ interface SettingsModalProps {
   activeSourceId: PlaylistSourceId;
   sources: PlaylistSourceInfo[];
   accessUnlocked: boolean;
-  onUnlockWithCode: (code: string) => boolean;
-  onLockAccess: () => void;
+  onUnlockWithCode: (code: string) => Promise<boolean> | boolean;
+  onLockAccess: () => Promise<void> | void;
   onSelectSource: (sourceId: PlaylistSourceId) => void;
   onRefreshPlaylist: () => void;
   refreshing: boolean;
@@ -218,6 +218,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [section, setSection] = useState<SectionId>("status");
   const [accessInput, setAccessInput] = useState("");
   const [accessError, setAccessError] = useState(false);
+  const [accessSubmitting, setAccessSubmitting] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -258,6 +259,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (open) {
       setAccessInput("");
       setAccessError(false);
+      setAccessSubmitting(false);
       if (exitTimer.current !== null) {
         window.clearTimeout(exitTimer.current);
         exitTimer.current = null;
@@ -619,9 +621,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     ) : (
                       <form
-                        onSubmit={(e) => {
+                        onSubmit={async (e) => {
                           e.preventDefault();
-                          const ok = onUnlockWithCode(accessInput);
+                          if (accessSubmitting || !accessInput.trim()) return;
+                          setAccessSubmitting(true);
+                          let ok = false;
+                          try {
+                            ok = await onUnlockWithCode(accessInput);
+                          } finally {
+                            setAccessSubmitting(false);
+                          }
                           if (ok) {
                             setAccessInput("");
                             setAccessError(false);
@@ -650,9 +659,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           />
                           <button
                             type="submit"
-                            className={`flex h-10 shrink-0 items-center justify-center rounded-xl bg-white px-4 text-[13.5px] font-semibold text-[#1D2025] transition-opacity hover:opacity-90 active:opacity-80 ${FOCUS}`}
+                            disabled={accessSubmitting || !accessInput.trim()}
+                            className={`flex h-10 shrink-0 items-center justify-center rounded-xl bg-white px-4 text-[13.5px] font-semibold text-[#1D2025] transition-opacity hover:opacity-90 active:opacity-80 disabled:cursor-not-allowed disabled:opacity-45 ${FOCUS}`}
                           >
-                            Unlock
+                            {accessSubmitting ? "Verifying…" : "Unlock"}
                           </button>
                         </div>
                         {accessError && (

@@ -36,13 +36,13 @@ import {
   Layers,
 } from 'lucide-react';
 import { formatTimeIST, formatRemaining, getProgressPercent } from './utils/time';
-import { fetchAndParseClientFallback } from './utils/playlistFetcher';
 import {
-  isAccessUnlocked,
+  fetchAccessStatus,
   isPaidSource,
+  lockAccessOnServer,
   orderSourcesByAccess,
   persistAccessUnlocked,
-  verifyAccessCode,
+  verifyAccessCodeOnServer,
 } from './utils/accessCode';
 import { useTVNavigation } from './utils/tvNavigation';
 
@@ -105,14 +105,12 @@ function loadInitialSourceId(unlocked: boolean): PlaylistSourceId {
 }
 
 export default function App() {
-  const [accessUnlocked, setAccessUnlocked] = useState<boolean>(isAccessUnlocked);
+  const [accessUnlocked, setAccessUnlocked] = useState<boolean>(false);
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [pendingUnlockSourceId, setPendingUnlockSourceId] = useState<PlaylistSourceId | null>(
     null
   );
-  const [activeSourceId, setActiveSourceId] = useState<PlaylistSourceId>(() =>
-    loadInitialSourceId(isAccessUnlocked())
-  );
+  const [activeSourceId, setActiveSourceId] = useState<PlaylistSourceId>('f1');
   const [playlist, setPlaylist] = useState<PlaylistResponse | null>(null);
   const [loadingPlaylist, setLoadingPlaylist] = useState(true);
   const [refreshingPlaylist, setRefreshingPlaylist] = useState(false);
@@ -262,7 +260,7 @@ export default function App() {
         silent = false,
         bypassLock = false,
       } = opts;
-      const unlockedNow = bypassLock || accessUnlocked || isAccessUnlocked();
+      const unlockedNow = bypassLock || accessUnlocked;
       if (!unlockedNow && (isPaidSource(targetSource) || targetSource === 'all')) {
         return;
       }
@@ -277,22 +275,30 @@ export default function App() {
         if (refresh) params.set('refresh', '1');
         if (autoFallback && unlockedNow) params.set('autoFallback', '1');
 
-        const res = await fetch(`/api/playlist?${params.toString()}`, { cache: 'no-store' });
+        const res = await fetch(`/api/playlist?${params.toString()}`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
         const body = await res.json().catch(() => ({}));
         if (Array.isArray(body?.sources)) {
           setAvailableSources(body.sources);
         }
-        let data: PlaylistResponse;
-        if (!res.ok) {
-          try {
-            data = await fetchAndParseClientFallback(targetSource);
-            if (!data.channels.length) throw new Error(body.error || `HTTP ${res.status}`);
-          } catch {
-            throw new Error(body.error || `HTTP ${res.status}`);
-          }
-        } else {
-          data = body as PlaylistResponse;
+        if (typeof body?.accessUnlocked === 'boolean' && !bypassLock) {
+          persistAccessUnlocked(body.accessUnlocked);
+          setAccessUnlocked(body.accessUnlocked);
         }
+        if (res.status === 403 || body?.code === 'LOCKED') {
+          persistAccessUnlocked(false);
+          setAccessUnlocked(false);
+          setActiveSourceId('f1');
+          setPendingUnlockSourceId(isPaidSource(targetSource) ? targetSource : 's1');
+          setUnlockModalOpen(true);
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(body.error || `HTTP ${res.status}`);
+        }
+        const data = body as PlaylistResponse;
         const resolvedId = (data.activeSourceId || targetSource) as PlaylistSourceId;
         setActiveSourceId(resolvedId);
         setPlaylist(data);
@@ -385,14 +391,14 @@ export default function App() {
   );
 
   const handleUnlockWithCode = useCallback(
-    (code: string, targetOverride?: PlaylistSourceId): boolean => {
-      if (!verifyAccessCode(code)) {
+    async (code: string, targetOverride?: PlaylistSourceId): Promise<boolean> => {
+      const valid = await verifyAccessCodeOnServer(code);
+      if (!valid) {
         return false;
       }
 
       persistAccessUnlocked(true);
       setAccessUnlocked(true);
-      setUnlockModalOpen(false);
 
       const targetSource: PlaylistSourceId = targetOverride || pendingUnlockSourceId || 's1';
       setPendingUnlockSourceId(null);
@@ -415,7 +421,8 @@ export default function App() {
     [loadPlaylist, pendingUnlockSourceId, pushToast]
   );
 
-  const handleLockAccess = useCallback(() => {
+  const handleLockAccess = useCallback(async () => {
+    await lockAccessOnServer();
     persistAccessUnlocked(false);
     setAccessUnlocked(false);
     setPendingUnlockSourceId(null);
@@ -446,13 +453,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadPlaylist(activeSourceId, {
-      refresh: false,
-      autoFallback: accessUnlocked,
-      silent: true,
-    });
+    let active = true;
+    (async () => {
+      const serverUnlocked = await fetchAccessStatus();
+      if (!active) return;
+
+      persistAccessUnlocked(serverUnlocked);
+      setAccessUnlocked(serverUnlocked);
+
+      const initialSource = loadInitialSourceId(serverUnlocked);
+      setActiveSourceId(initialSource);
+      await loadPlaylist(initialSource, {
+        refresh: false,
+        autoFallback: serverUnlocked,
+        silent: true,
+        bypassLock: serverUnlocked,
+      });
+    })();
+
     const epgInterval = window.setInterval(loadEpgSummary, 2 * 60 * 1000);
-    return () => window.clearInterval(epgInterval);
+    return () => {
+      active = false;
+      window.clearInterval(epgInterval);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

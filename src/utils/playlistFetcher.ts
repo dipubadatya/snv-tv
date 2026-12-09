@@ -1,25 +1,15 @@
 
 import { Channel, PlaylistResponse, PlaylistSourceId } from '../types';
 
-declare global {
-  interface ImportMeta {
-    readonly env: Record<string, string | undefined>;
-  }
-}
-
-function readEnvPlaylistUrl(val: string | undefined): string {
-  return typeof val === 'string' ? val.trim().replace(/^['"]|['"]$/g, '') : '';
-}
-
-// Reads the same PLAYLIST_* env variables used in server/m3uParser.js
+// Playlist URLs stay strictly server-side (never bundled into client JS)
 export const FALLBACK_SOURCE_URLS: Record<PlaylistSourceId, string> = {
-  s1: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_PRIME),
-  s2: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_ULTRA),
-  s3: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_AUTO),
-  f1: readEnvPlaylistUrl(import.meta.env.PLAYLIST_FREE_INDIA),
-  f2: readEnvPlaylistUrl(import.meta.env.PLAYLIST_FREE_HINDI),
-  freetv: readEnvPlaylistUrl(import.meta.env.PLAYLIST_FREE_INDIA),
-  all: readEnvPlaylistUrl(import.meta.env.PLAYLIST_SNV_PRIME),
+  s1: '',
+  s2: '',
+  s3: '',
+  f1: '',
+  f2: '',
+  freetv: '',
+  all: '',
 };
 
 // Reliable CORS Fallback Proxies

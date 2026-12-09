@@ -4,7 +4,7 @@ import { Check, Eye, EyeOff, Lock, X } from "lucide-react";
 interface AccessCodeModalProps {
   open: boolean;
   onClose: () => void;
-  onSubmitCode: (code: string) => boolean;
+  onSubmitCode: (code: string) => Promise<boolean> | boolean;
 }
 
 const EXIT_MS = 200;
@@ -102,6 +102,7 @@ export const AccessCodeModal: React.FC<AccessCodeModalProps> = ({
   const [showCode, setShowCode] = useState(false);
   const [error, setError] = useState(false);
   const [shake, setShake] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
 
   const panelRef = useRef<HTMLDivElement>(null);
@@ -142,6 +143,7 @@ export const AccessCodeModal: React.FC<AccessCodeModalProps> = ({
       setShowCode(false);
       setError(false);
       setShake(false);
+      setSubmitting(false);
       setUnlocked(false);
     }, EXIT_MS);
 
@@ -219,11 +221,18 @@ export const AccessCodeModal: React.FC<AccessCodeModalProps> = ({
 
   if (!rendered) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (unlocked) return;
+    if (unlocked || submitting || !code.trim()) return;
 
-    const ok = onSubmitCode(code);
+    setSubmitting(true);
+    let ok = false;
+    try {
+      ok = await onSubmitCode(code);
+    } finally {
+      setSubmitting(false);
+    }
+
     if (ok) {
       setError(false);
       setUnlocked(true);
@@ -454,10 +463,10 @@ export const AccessCodeModal: React.FC<AccessCodeModalProps> = ({
 
               <button
                 type="submit"
-                disabled={!code.trim()}
+                disabled={!code.trim() || submitting}
                 className={`flex h-12 w-full touch-manipulation items-center justify-center rounded-2xl border border-white bg-white text-[15px] font-semibold tracking-[-0.01em] text-[#1D2025] shadow-[0_10px_30px_-18px_rgba(255,255,255,0.65)] transition-all duration-150 hover:opacity-92 active:scale-[0.99] active:opacity-85 disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
               >
-                Unlock Access
+                {submitting ? "Verifying…" : "Unlock Access"}
               </button>
             </form>
 

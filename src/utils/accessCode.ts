@@ -8,34 +8,6 @@ export const FREE_SOURCE_IDS = new Set<string>(['f1', 'f2']);
 const LOCKED_SOURCE_ORDER: PlaylistSourceId[] = ['f1', 'f2', 's1', 's2', 's3'];
 const UNLOCKED_SOURCE_ORDER: PlaylistSourceId[] = ['s1', 's2', 's3', 'f1', 'f2'];
 
-function readEnvValue(val: string | undefined): string {
-  return typeof val === 'string' ? val.trim().replace(/^['"]|['"]$/g, '') : '';
-}
-
-export function getConfiguredAccessCode(): string {
-  const fromVite =
-    readEnvValue(import.meta.env.VITE_ACCESS_CODE) ||
-    readEnvValue((import.meta.env as Record<string, string | undefined>).ACCESS_CODE);
-  if (fromVite) return fromVite;
-
-  const maybeProcess = (
-    globalThis as { process?: { env?: Record<string, string | undefined> } }
-  ).process;
-  if (maybeProcess?.env) {
-    return (
-      readEnvValue(maybeProcess.env.VITE_ACCESS_CODE) ||
-      readEnvValue(maybeProcess.env.ACCESS_CODE)
-    );
-  }
-  return '';
-}
-
-export function verifyAccessCode(input: string): boolean {
-  const expected = getConfiguredAccessCode();
-  const candidate = input.trim();
-  return Boolean(expected) && candidate === expected;
-}
-
 export function isPaidSource(sourceId: string): boolean {
   return PAID_SOURCE_IDS.has(sourceId);
 }
@@ -58,6 +30,51 @@ export function persistAccessUnlocked(unlocked: boolean): void {
     }
   } catch {
     // ignore storage errors
+  }
+}
+
+export async function fetchAccessStatus(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/access/status', {
+      cache: 'no-store',
+      credentials: 'include',
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { unlocked?: unknown };
+    return data?.unlocked === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyAccessCodeOnServer(code: string): Promise<boolean> {
+  const trimmed = code.trim();
+  if (!trimmed) return false;
+  try {
+    const res = await fetch('/api/access/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ code: trimmed }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { unlocked?: unknown; ok?: unknown };
+    return data?.unlocked === true && data?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function lockAccessOnServer(): Promise<void> {
+  try {
+    await fetch('/api/access/lock', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+  } catch {
+    // ignore network error; local state still locks immediately
   }
 }
 

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -567,6 +568,125 @@ async function handleLivePing(req, res) {
 app.get('/api/ping', handleLivePing);
 app.post('/api/ping', handleLivePing);
 
+const ACCESS_COOKIE_NAME = 'snv_access';
+const ACCESS_COOKIE_MAX_AGE_SEC = 30 * 24 * 60 * 60;
+const FREE_SOURCE_IDS = new Set(['f1', 'f2', 'freetv']);
+
+function readServerEnv(val) {
+  return typeof val === 'string' ? val.trim().replace(/^['"]|['"]$/g, '') : '';
+}
+
+function getConfiguredAccessCode() {
+  return (
+    readServerEnv(process.env.ACCESS_CODE) ||
+    readServerEnv(process.env.VITE_ACCESS_CODE)
+  );
+}
+
+function getAccessSigningKey() {
+  const seed =
+    readServerEnv(process.env.ACCESS_TOKEN_SECRET) ||
+    getConfiguredAccessCode() ||
+    'snv-default-signing-key';
+  return crypto.createHash('sha256').update(`snv_access_v1:${seed}`).digest();
+}
+
+function timingSafeMatch(a, b) {
+  const hashA = crypto.createHash('sha256').update(String(a)).digest();
+  const hashB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function parseCookies(header) {
+  const cookies = {};
+  if (!header || typeof header !== 'string') return cookies;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
+}
+
+function createAccessCookieToken() {
+  const exp = String(Date.now() + ACCESS_COOKIE_MAX_AGE_SEC * 1000);
+  const sig = crypto
+    .createHmac('sha256', getAccessSigningKey())
+    .update(exp)
+    .digest('hex');
+  return `${exp}.${sig}`;
+}
+
+function verifyAccessCookieToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return false;
+  const exp = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!/^\d+$/.test(exp) || !/^[0-9a-f]{64}$/i.test(sig)) return false;
+  if (Number(exp) <= Date.now()) return false;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getAccessSigningKey())
+    .update(exp)
+    .digest('hex');
+  return timingSafeMatch(sig.toLowerCase(), expectedSig.toLowerCase());
+}
+
+function isRequestAccessUnlocked(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  return verifyAccessCookieToken(cookies[ACCESS_COOKIE_NAME]);
+}
+
+function setAccessCookie(req, res, unlocked) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const secure = req.secure || proto === 'https';
+  const attrs = [
+    `${ACCESS_COOKIE_NAME}=${unlocked ? encodeURIComponent(createAccessCookieToken()) : ''}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${unlocked ? ACCESS_COOKIE_MAX_AGE_SEC : 0}`,
+  ];
+  if (secure) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+app.get('/api/access/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ unlocked: isRequestAccessUnlocked(req) });
+});
+
+app.post('/api/access/unlock', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const expected = getConfiguredAccessCode();
+  const submitted = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+
+  if (!expected || !submitted || !timingSafeMatch(submitted, expected)) {
+    setAccessCookie(req, res, false);
+    return res.status(401).json({
+      ok: false,
+      unlocked: false,
+      error: 'Incorrect access code',
+    });
+  }
+
+  setAccessCookie(req, res, true);
+  return res.json({ ok: true, unlocked: true });
+});
+
+app.post('/api/access/lock', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  setAccessCookie(req, res, false);
+  return res.json({ ok: true, unlocked: false });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
@@ -587,11 +707,31 @@ app.get('/api/sources', (req, res) => {
 
 app.get('/api/playlist', async (req, res) => {
   try {
-    const requestedSource = req.query.source ? String(req.query.source) : DEFAULT_SOURCE_ID;
+    const unlocked = isRequestAccessUnlocked(req);
+    const requestedSource = req.query.source
+      ? String(req.query.source)
+      : unlocked
+        ? DEFAULT_SOURCE_ID
+        : 'f1';
+    const resolvedMode = resolveSourceMode(requestedSource);
+
+    if (!unlocked && !FREE_SOURCE_IDS.has(resolvedMode)) {
+      return res.status(403).json({
+        error: 'Access code required',
+        code: 'LOCKED',
+        accessUnlocked: false,
+        sources: buildPublicSourcesSummary(),
+      });
+    }
+
     const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const autoFallback = req.query.autoFallback === '1' || req.query.autoFallback === 'true';
-    const data = await fetchAndParseSourceMode(requestedSource, refresh, autoFallback);
-    res.json(data);
+    const autoFallback =
+      unlocked && (req.query.autoFallback === '1' || req.query.autoFallback === 'true');
+    const data = await fetchAndParseSourceMode(resolvedMode, refresh, autoFallback);
+    res.json({
+      ...data,
+      accessUnlocked: unlocked,
+    });
   } catch (err) {
     console.error('[API /playlist] Error:', err.message);
     res.status(502).json({
@@ -974,8 +1114,17 @@ app.post('/api/epg/guide', async (req, res) => {
 app.get('/api/epg/featured', async (req, res) => {
   try {
     await epgService.ensureLoaded();
-    const requestedSource = req.query.source ? String(req.query.source) : activeSourceMode;
-    const playlist = await fetchAndParseSourceMode(requestedSource, false, true, requestedSource === activeSourceMode);
+    const unlocked = isRequestAccessUnlocked(req);
+    const rawRequested = req.query.source ? String(req.query.source) : activeSourceMode;
+    const resolvedMode = resolveSourceMode(rawRequested);
+    const safeSource =
+      unlocked || FREE_SOURCE_IDS.has(resolvedMode) ? resolvedMode : 'f1';
+    const playlist = await fetchAndParseSourceMode(
+      safeSource,
+      false,
+      unlocked,
+      safeSource === activeSourceMode
+    );
     const featured = epgService.getFeatured(playlist.channels, Date.now());
     res.json({
       generatedAt: Date.now(),
