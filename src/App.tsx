@@ -17,9 +17,7 @@ import { LiveUsers } from './components/LiveUsers';
 import { Navbar } from './components/Navbar';
 import { SnvIntro } from './components/SnvIntro';
 import { CategorySidebar } from './components/CategorySidebar';
-import { VideoPlayer } from './components/VideoPlayer';
-import { NowNextSchedule } from './components/NowNextSchedule';
-import { ChannelList } from './components/ChannelList';
+import { STBLiveScreen } from './components/STBLiveScreen';
 import { ChannelLogo } from './components/ChannelLogo';
 import { TVGuideGrid } from './components/TVGuideGrid';
 import { DiscoveryHub } from './components/DiscoveryHub';
@@ -35,7 +33,6 @@ import {
   Film,
   Layers,
 } from 'lucide-react';
-import { formatTimeIST, formatRemaining, getProgressPercent } from './utils/time';
 import {
   fetchAccessStatus,
   isPaidSource,
@@ -53,9 +50,7 @@ const LS_LAST_CH = 'jiostb_last_ch_v1';
 const LS_SOURCE_ID = 'jiostb_source_id_v3';
 
 /* One palette, shared with every panel in the app */
-const NAV_BG = '#14161A';
 const SURFACE = '#1D2025';
-const SUNK = '#191C20';
 const OK = '#7FC8A0';
 const WARN = '#E0A070';
 
@@ -121,17 +116,12 @@ export default function App() {
   const [epgStatus, setEpgStatus] = useState<EpgStatus | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>('live');
-  const [mobilePanel, setMobilePanel] = useState<'channels' | 'schedule'>('channels');
   const [category, setCategory] = useState<CategorySelection>({
     type: 'language',
     value: 'Hindi',
     label: 'Hindi',
   });
-  const [subFilter, setSubFilter] = useState<string>('All');
-  const [hdOnly, setHdOnly] = useState(false);
-  const [epgOnly, setEpgOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [theaterMode, setTheaterMode] = useState(false);
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -229,8 +219,17 @@ export default function App() {
   }, [reminders]);
 
   useEffect(() => {
-    const interval = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const interval = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined' && typeof navigator !== 'undefined') {
+      const ua = navigator.userAgent || '';
+      if (/(android|tizen|webos|smart-tv|smarttv|aft|firetv|bravia|googletv|chromecast|viera|netcast|silk)/i.test(ua)) {
+        document.documentElement.classList.add('snv-tv-lite');
+      }
+    }
   }, []);
 
   const [availableSources, setAvailableSources] = useState<PlaylistSourceInfo[]>(
@@ -251,6 +250,7 @@ export default function App() {
         isSwitch?: boolean;
         silent?: boolean;
         bypassLock?: boolean;
+        isBackground?: boolean;
       } = {}
     ) => {
       const {
@@ -259,16 +259,19 @@ export default function App() {
         isSwitch = false,
         silent = false,
         bypassLock = false,
+        isBackground = false,
       } = opts;
       const unlockedNow = bypassLock || accessUnlocked;
       if (!unlockedNow && (isPaidSource(targetSource) || targetSource === 'all')) {
         return;
       }
 
-      if (isSwitch) setSwitchingSource(true);
-      else if (refresh && playlist) setRefreshingPlaylist(true);
-      else setLoadingPlaylist(true);
-      setPlaylistError(null);
+      if (!isBackground) {
+        if (isSwitch) setSwitchingSource(true);
+        else if (refresh && playlist) setRefreshingPlaylist(true);
+        else setLoadingPlaylist(true);
+        setPlaylistError(null);
+      }
 
       try {
         const params = new URLSearchParams({ source: targetSource });
@@ -355,20 +358,24 @@ export default function App() {
           });
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Unable to load the channel list';
-        if (isSwitch || !playlist) {
-          setPlaylistError(msg);
-          setActiveSourceId(targetSource);
+        if (!isBackground) {
+          const msg = err instanceof Error ? err.message : 'Unable to load the channel list';
+          if (isSwitch || !playlist) {
+            setPlaylistError(msg);
+            setActiveSourceId(targetSource);
+          }
+          pushToast({
+            title: `${targetSource.toUpperCase()} is not reachable`,
+            subtitle: msg,
+            tone: 'warning',
+          });
         }
-        pushToast({
-          title: `${targetSource.toUpperCase()} is not reachable`,
-          subtitle: msg,
-          tone: 'warning',
-        });
       } finally {
-        setLoadingPlaylist(false);
-        setRefreshingPlaylist(false);
-        setSwitchingSource(false);
+        if (!isBackground) {
+          setLoadingPlaylist(false);
+          setRefreshingPlaylist(false);
+          setSwitchingSource(false);
+        }
       }
     },
     [accessUnlocked, playlist, pushToast]
@@ -484,6 +491,43 @@ export default function App() {
       loadEpgSummary();
     }
   }, [playlist?.activeSourceId, playlist?.fetchedAt, playlist?.channels?.length, loadEpgSummary]);
+
+  // Silent background playlist & token pre-refresh so streams stay fresh with zero UI lag or user-visible interruption
+  const lastSilentRefreshAtRef = useRef<number>(Date.now());
+  useEffect(() => {
+    if (!playlist?.channels?.length) return;
+    lastSilentRefreshAtRef.current = playlist.fetchedAt || Date.now();
+
+    const DEFAULT_REFRESH_MS = 4 * 60 * 1000;
+    const msUntilTokenPreRefresh = playlist.tokenExpiry
+      ? Math.max(60_000, Math.min(DEFAULT_REFRESH_MS, playlist.tokenExpiry - Date.now() - 3.5 * 60 * 1000))
+      : DEFAULT_REFRESH_MS;
+
+    const triggerBackgroundRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      lastSilentRefreshAtRef.current = Date.now();
+      loadPlaylist(activeSourceId, {
+        refresh: true,
+        silent: true,
+        isBackground: true,
+      }).catch(() => {});
+    };
+
+    const timerId = window.setTimeout(triggerBackgroundRefresh, msUntilTokenPreRefresh);
+    const onVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSilentRefreshAtRef.current > 2.5 * 60 * 1000
+      ) {
+        triggerBackgroundRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [playlist?.activeSourceId, playlist?.fetchedAt, playlist?.tokenExpiry, playlist?.channels?.length, activeSourceId, loadPlaylist]);
 
   const allChannels = useMemo(() => {
     const raw = playlist?.channels || [];
@@ -664,35 +708,9 @@ export default function App() {
 
   const handleSelectCategory = useCallback((cat: CategorySelection) => {
     setCategory(cat);
-    setSubFilter('All');
     setSearchQuery('');
     setViewMode('live');
   }, []);
-
-  const dockChannels = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Channel[] = [];
-
-    for (const id of recentList) {
-      const ch = allChannels.find((c) => c.id === id);
-      if (ch && !seen.has(ch.id)) {
-        seen.add(ch.id);
-        list.push(ch);
-      }
-      if (list.length >= 6) break;
-    }
-
-    const pool = categoryChannels.length > 0 ? categoryChannels : allChannels;
-    for (const ch of pool) {
-      if (!seen.has(ch.id)) {
-        seen.add(ch.id);
-        list.push(ch);
-      }
-      if (list.length >= 8) break;
-    }
-
-    return list;
-  }, [recentList, allChannels, categoryChannels]);
 
   const zapChannel = useCallback(
     (delta: number) => {
@@ -817,6 +835,7 @@ export default function App() {
   }, [settingsOpen, categoryDrawerOpen, viewMode]);
 
   useTVNavigation({
+    enabled: viewMode !== 'live',
     onBack: handleRemoteBack,
     onChannelSurf: zapChannel,
     onToggleGuide: () => setViewMode((m) => (m === 'guide' ? 'live' : 'guide')),
@@ -829,52 +848,6 @@ export default function App() {
   const dialNum = dialBuffer ? parseInt(dialBuffer, 10) : 0;
   const dialPreviewChannel = dialNum > 0 ? channelByNumberMap.get(dialNum) || null : null;
   const dialIsInvalid = Boolean(dialBuffer) && (dialStatus === 'not_found' || !dialPreviewChannel);
-
-  const handleQuickPlayGlobalTest = () => {
-    const globalCh =
-      allChannels.find((c) => c.id === '151') || allChannels.find((c) => c.isGlobalPlayable);
-    if (globalCh) {
-      selectChannel(globalCh);
-      pushToast({
-        title: `Switched to ${globalCh.name}`,
-        subtitle: 'A stream that plays anywhere in the world.',
-        tone: 'success',
-      });
-    }
-  };
-
-  const quickCategoryPills: CategorySelection[] = [
-    { type: 'all', value: 'all', label: 'All' },
-    { type: 'language', value: 'Hindi', label: 'Hindi' },
-    { type: 'language', value: 'Odia', label: 'Odia' },
-    { type: 'language', value: 'Telugu', label: 'Telugu' },
-    { type: 'genre', value: 'Kids', label: 'Kids' },
-    { type: 'genre', value: 'Entertainment', label: 'Entertainment' },
-    { type: 'genre', value: 'Movies', label: 'Movies' },
-    { type: 'genre', value: 'Music', label: 'Music' },
-    { type: 'genre', value: 'Infotainment', label: 'Infotainment' },
-    { type: 'genre', value: 'Devotional', label: 'Devotional' },
-    { type: 'genre', value: 'Sports', label: 'Sports' },
-    { type: 'genre', value: 'News', label: 'News' },
-    { type: 'favorites', value: 'favorites', label: 'Favourites' },
-  ];
-
-  const activeEpg = activeChannel ? epgSummary[activeChannel.id] || null : null;
-  const activeNowProg = activeEpg?.now || null;
-  const activeNextProg = activeEpg?.next || null;
-  const activeProgressPct = activeNowProg
-    ? getProgressPercent(activeNowProg.start, activeNowProg.stop, nowMs)
-    : 0;
-
-  const searchCategory: CategorySelection = searchQuery.trim()
-    ? { type: 'all', value: 'search', label: `Search: ${searchQuery.trim()}` }
-    : category;
-
-  const pillClass = (active: boolean) =>
-    `h-9 shrink-0 rounded-full border px-3.5 text-[13px] transition-colors duration-150 ${FOCUS} ${active
-      ? 'border-white bg-white font-semibold text-[#1D2025]'
-      : 'border-white/[0.10] bg-white/[0.035] font-medium text-white/68 hover:bg-white/[0.08] hover:text-white'
-    }`;
 
   const navItems: { id: ViewMode | 'browse'; label: string; icon: React.ReactNode }[] = [
     { id: 'live', label: 'Live TV', icon: <Tv className="h-[18px] w-[18px]" /> },
@@ -1002,340 +975,34 @@ export default function App() {
           onToggleReminder={toggleReminder}
         />
       ) : (
-        /* LIVE TV */
-        <div className="flex min-h-0 flex-1 flex-col pb-24 md:pb-0 lg:overflow-hidden">
-          {/* Desktop category pills */}
-          <div
-            data-nav-zone="categories"
-            className="mx-auto hidden w-full max-w-[1920px] shrink-0 items-center gap-2 overflow-x-auto px-6 pb-3.5 lg:flex lg:px-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {quickCategoryPills.map((pill) => {
-              const active =
-                !searchQuery && category.type === pill.type && category.value === pill.value;
-              return (
-                <button
-                  key={`${pill.type}_${pill.value}`}
-                  type="button"
-                  onClick={() => handleSelectCategory(pill)}
-                  aria-pressed={active}
-                  className={pillClass(active)}
-                >
-                  {pill.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mx-auto flex w-full max-w-[1920px] min-h-0 flex-1 flex-col lg:gap-6 lg:px-10 lg:pb-6 xl:flex-row">
-            <main className="flex min-w-0 flex-1 flex-col xl:overflow-y-auto xl:pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {/* Player */}
-              <div
-                className="mobile-sticky-player sticky top-0 z-20 lg:static lg:bg-transparent"
-                style={{ background: NAV_BG }}
-              >
-                <VideoPlayer
-                  channel={activeChannel}
-                  epgSummary={activeEpg}
-                  allChannels={allChannels}
-                  allEpgSummary={epgSummary}
-                  activeCategory={category}
-                  quickCategories={quickCategoryPills}
-                  favorites={favoritesSet}
-                  recentIds={recentList}
-                  nowMs={nowMs}
-                  isFavorite={activeChannel ? favoritesSet.has(activeChannel.id) : false}
-                  onToggleFavorite={toggleFavorite}
-                  onSelectChannel={selectChannel}
-                  onSelectCategory={handleSelectCategory}
-                  onPrevChannel={() => zapChannel(-1)}
-                  onNextChannel={() => zapChannel(1)}
-                  theaterMode={theaterMode}
-                  onToggleTheater={() => setTheaterMode((t) => !t)}
-                  onRefreshTokens={async () => {
-                    await loadPlaylist(activeSourceId, { refresh: true, silent: true });
-                  }}
-                  onQuickPlayGlobalTest={handleQuickPlayGlobalTest}
-                  activeSourceId={activeSourceId}
-                  sources={availableSources}
-                  onSelectSource={handleSelectSource}
-                />
-              </div>
-
-              {/* Mobile now / next strip */}
-              {activeChannel && (
-                <div
-                  className="border-b border-white/[0.07] px-4 py-3 sm:hidden"
-                  style={{ background: SURFACE }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 text-[12px] font-medium tabular-nums text-white/40">
-                        CH {activeChannel.channelNumber ?? activeChannel.channelNo}
-                      </span>
-                      <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-white">
-                        {activeChannel.name}
-                      </span>
-                      {activeChannel.isHD && (
-                        <span className="shrink-0 rounded border border-white/[0.16] px-1 text-[10px] font-semibold leading-[15px] text-white/60">
-                          HD
-                        </span>
-                      )}
-                    </div>
-
-                    {activeNowProg && (
-                      <span
-                        className="shrink-0 text-[12px] font-medium tabular-nums"
-                        style={{ color: OK }}
-                      >
-                        {formatRemaining(activeNowProg.stop, nowMs)} left
-                      </span>
-                    )}
-                  </div>
-
-                  {activeNowProg ? (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] font-medium text-white/85">
-                          {activeNowProg.title}
-                        </span>
-                        <span className="shrink-0 text-[12px] tabular-nums text-white/40">
-                          {formatTimeIST(activeNowProg.start)}
-                        </span>
-                      </div>
-
-                      <span
-                        aria-hidden="true"
-                        className="block h-[2px] w-full overflow-hidden rounded-full bg-white/10"
-                      >
-                        <span
-                          className="block h-full rounded-full bg-white transition-[width] duration-1000 ease-linear"
-                          style={{ width: `${activeProgressPct}%` }}
-                        />
-                      </span>
-
-                      {activeNextProg && (
-                        <p className="truncate text-[12px] text-white/42">
-                          Next {formatTimeIST(activeNextProg.start)} · {activeNextProg.title}
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="mt-1 text-[12.5px] text-white/42">
-                      {activeChannel.language} · {activeChannel.genre}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Mobile category pills */}
-              <div
-                data-nav-zone="categories"
-                className="flex items-center gap-2 overflow-x-auto border-b border-white/[0.06] px-3.5 py-2.5 lg:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                style={{ background: SUNK }}
-              >
-                {quickCategoryPills.map((pill) => {
-                  const active =
-                    !searchQuery && category.type === pill.type && category.value === pill.value;
-                  return (
-                    <button
-                      key={`mob_${pill.type}_${pill.value}`}
-                      type="button"
-                      onClick={() => handleSelectCategory(pill)}
-                      aria-pressed={active}
-                      className={pillClass(active)}
-                    >
-                      {pill.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Mobile: Channels / Schedule */}
-              <div className="px-3.5 pt-3 xl:hidden">
-                <div
-                  role="tablist"
-                  aria-label="Channels or schedule"
-                  className="grid grid-cols-2 rounded-full border border-white/[0.10] p-1"
-                  style={{ background: SUNK }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mobilePanel === 'channels'}
-                    onClick={() => setMobilePanel('channels')}
-                    className={`h-9 rounded-full text-[13px] transition-colors duration-150 ${FOCUS} ${mobilePanel === 'channels'
-                      ? 'bg-white font-semibold text-[#1D2025]'
-                      : 'font-medium text-white/60 hover:text-white'
-                      }`}
-                  >
-                    Channels ({categoryChannels.length})
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mobilePanel === 'schedule'}
-                    onClick={() => setMobilePanel('schedule')}
-                    className={`h-9 rounded-full text-[13px] transition-colors duration-150 ${FOCUS} ${mobilePanel === 'schedule'
-                      ? 'bg-white font-semibold text-[#1D2025]'
-                      : 'font-medium text-white/60 hover:text-white'
-                      }`}
-                  >
-                    Schedule
-                  </button>
-                </div>
-              </div>
-
-              <div className="px-3.5 pb-4 pt-3.5 xl:hidden">
-                {mobilePanel === 'channels' ? (
-                  <ChannelList
-                    channels={categoryChannels}
-                    activeChannel={activeChannel}
-                    onSelectChannel={selectChannel}
-                    category={searchCategory}
-                    subFilter={subFilter}
-                    onSubFilterChange={setSubFilter}
-                    hdOnly={hdOnly}
-                    onHdOnlyChange={setHdOnly}
-                    epgOnly={epgOnly}
-                    onEpgOnlyChange={setEpgOnly}
-                    searchQuery={searchQuery}
-                    onSearchChange={setSearchQuery}
-                    epgSummary={epgSummary}
-                    favorites={favoritesSet}
-                    onToggleFavorite={toggleFavorite}
-                    nowMs={nowMs}
-                  />
-                ) : (
-                  <NowNextSchedule
-                    channel={activeChannel}
-                    nowMs={nowMs}
-                    reminders={reminders}
-                    onToggleReminder={toggleReminder}
-                    onOpenFullGuide={() => setViewMode('guide')}
-                  />
-                )}
-              </div>
-
-              {/* Desktop: jump back in */}
-              {dockChannels.length > 0 && (
-                <section data-nav-zone="dock" className="mt-5 hidden xl:block">
-                  <div className="mb-2 flex items-end justify-between gap-4 px-1">
-                    <div className="min-w-0">
-                      <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-white">
-                        Jump back in
-                      </h2>
-                      <p className="text-[12.5px] text-white/45">
-                        Channels you watched recently
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    {dockChannels.map((ch) => {
-                      const isActive = activeChannel?.id === ch.id;
-                      const nowProg = epgSummary[ch.id]?.now || null;
-                      const pct = nowProg
-                        ? getProgressPercent(nowProg.start, nowProg.stop, nowMs)
-                        : 0;
-
-                      return (
-                        <button
-                          key={`dock_${ch.id}`}
-                          type="button"
-                          onClick={() => selectChannel(ch)}
-                          aria-current={isActive ? 'true' : undefined}
-                          className={`group relative w-[172px] shrink-0 rounded-2xl border p-3 text-left transition-colors duration-150 ${FOCUS} ${isActive
-                            ? 'currently-playing border-white/[0.20] bg-white/[0.09]'
-                            : 'border-white/[0.08] bg-white/[0.025] hover:border-white/[0.16] hover:bg-white/[0.06]'
-                            }`}
-                        >
-                          <div className="mb-2.5 flex items-center justify-between gap-2">
-                            <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
-                            <span className="text-[12px] font-medium tabular-nums text-white/38">
-                              {ch.channelNumber ?? ch.channelNo}
-                            </span>
-                          </div>
-
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <p className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-white">
-                              {ch.name}
-                            </p>
-                            {ch.isHD && (
-                              <span className="shrink-0 rounded border border-white/[0.16] px-1 text-[10px] font-semibold leading-[15px] text-white/55">
-                                HD
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-white/45">
-                            {isActive && (
-                              <span
-                                className="h-[6px] w-[6px] shrink-0 rounded-full"
-                                style={{ background: OK }}
-                              />
-                            )}
-                            <span className="truncate">
-                              {nowProg ? nowProg.title : `${ch.language} · ${ch.genre}`}
-                            </span>
-                          </p>
-
-                          {nowProg && (
-                            <span
-                              aria-hidden="true"
-                              className="mt-2 block h-[2px] w-full overflow-hidden rounded-full bg-white/10"
-                            >
-                              <span
-                                className={`block h-full rounded-full ${isActive ? 'bg-white' : 'bg-white/42'
-                                  }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {/* Desktop schedule */}
-              <div data-nav-zone="dock" className="mt-5 hidden pb-2 xl:block">
-                <NowNextSchedule
-                  channel={activeChannel}
-                  nowMs={nowMs}
-                  reminders={reminders}
-                  onToggleReminder={toggleReminder}
-                  onOpenFullGuide={() => setViewMode('guide')}
-                />
-              </div>
-            </main>
-
-            {/* Desktop channel list */}
-            {!theaterMode && (
-              <div className="hidden h-full shrink-0 xl:flex">
-                <ChannelList
-                  channels={categoryChannels}
-                  activeChannel={activeChannel}
-                  onSelectChannel={selectChannel}
-                  category={searchCategory}
-                  subFilter={subFilter}
-                  onSubFilterChange={setSubFilter}
-                  hdOnly={hdOnly}
-                  onHdOnlyChange={setHdOnly}
-                  epgOnly={epgOnly}
-                  onEpgOnlyChange={setEpgOnly}
-                  searchQuery={searchQuery}
-                  onSearchChange={setSearchQuery}
-                  epgSummary={epgSummary}
-                  favorites={favoritesSet}
-                  onToggleFavorite={toggleFavorite}
-                  nowMs={nowMs}
-                />
-              </div>
-            )}
-          </div>
-        </div>
+        <STBLiveScreen
+          allChannels={allChannels}
+          activeChannel={activeChannel}
+          onSelectChannel={selectChannel}
+          epgSummary={epgSummary}
+          favorites={favoritesSet}
+          recentIds={recentList}
+          onToggleFavorite={toggleFavorite}
+          byLanguage={playlist?.byLanguage || {}}
+          byGenre={playlist?.byGenre || {}}
+          nowMs={nowMs}
+          activeSourceId={activeSourceId}
+          sources={availableSources}
+          onSelectSource={handleSelectSource}
+          onRefreshTokens={async () => {
+            await loadPlaylist(activeSourceId, { refresh: true, silent: true, isBackground: true });
+          }}
+          category={category}
+          onCategoryChange={handleSelectCategory}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onPrevChannel={() => zapChannel(-1)}
+          onNextChannel={() => zapChannel(1)}
+          onDigitInput={handleDigitInput}
+          isNumericDialActive={() => dialBufferRef.current.length > 0}
+          onConfirmNumericDial={handleConfirmNumericDial}
+          onCancelNumericDial={handleCancelNumericDial}
+        />
       )}
 
       {/* Mobile bottom navigation */}

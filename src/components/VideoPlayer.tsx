@@ -1,5 +1,5 @@
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { memo, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import shaka from 'shaka-player';
@@ -29,13 +29,16 @@ interface VideoPlayerProps {
   onSelectCategory: (cat: CategorySelection) => void;
   onPrevChannel: () => void;
   onNextChannel: () => void;
-  theaterMode: boolean;
-  onToggleTheater: () => void;
   onRefreshTokens: () => Promise<void>;
   onQuickPlayGlobalTest?: () => void;
   activeSourceId?: PlaylistSourceId;
   sources?: PlaylistSourceInfo[];
   onSelectSource?: (sourceId: PlaylistSourceId) => void;
+  stbPreviewMode?: boolean;
+  stbFullscreen?: boolean;
+  onToggleStbFullscreen?: () => void;
+  onStbFullscreenChange?: (fs: boolean) => void;
+  onResolutionChange?: (resolution: string) => void;
 }
 
 interface QualityTrack {
@@ -218,12 +221,12 @@ function mergeChannelClearKeys(channel: Channel): Record<string, string> {
 }
 
 type PlaybackEngine = 'hls' | 'shaka' | 'native';
-type StreamProxyMode = 'direct' | 'relay' | 'corsproxy';
+type StreamProxyMode = 'direct' | 'relay';
 
 function choosePlaybackEngine(channel: Channel, hasClearKey: boolean): PlaybackEngine {
   const targetUrl = channel.innerUrl || channel.streamUrl || '';
   const isDash = channel.manifestType === 'mpd' || /\.mpd(\?|#|$)/i.test(targetUrl);
-  if (isDash || hasClearKey) {
+  if (isDash || hasClearKey || Boolean(channel.licenseUrl)) {
     return 'shaka';
   }
   const isDirectVideo =
@@ -282,10 +285,6 @@ function rewriteUriForProxyMode(
     return `${window.location.origin}/api/stream-proxy?ch=${encodeURIComponent(
       channel.id
     )}${srcParam}&url=${encodeURIComponent(uri)}`;
-  }
-  if (mode === 'corsproxy') {
-    if (uri.startsWith('https://corsproxy.io/?')) return uri;
-    return `https://corsproxy.io/?url=${encodeURIComponent(uri)}`;
   }
 
   let target = uri;
@@ -398,11 +397,6 @@ const Icon = {
         <path d="M4 9V5a1 1 0 011-1h4M20 9V5a1 1 0 00-1-1h-4M4 15v4a1 1 0 001 1h4M20 15v4a1 1 0 01-1 1h-4" />
       </svg>
     ),
-  Theater: ({ className = 'w-4 h-4' }) => (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" className={className}>
-      <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
-    </svg>
-  ),
   Search: ({ className = 'w-3.5 h-3.5' }) => (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className}>
       <circle cx="11" cy="11" r="7" />
@@ -431,15 +425,22 @@ const Icon = {
 const PlayerStyles: React.FC = () => (
   <style>{`
 .vp-glass {
-  background: rgba(21, 24, 28, 0.55);
+  background: rgba(21, 24, 28, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.11);
 }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .vp-glass {
-    background: rgba(21, 24, 28, 0.42);
-    backdrop-filter: blur(22px) saturate(118%);
-    -webkit-backdrop-filter: blur(22px) saturate(118%);
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .vp-glass {
+      background: rgba(21, 24, 28, 0.42);
+      backdrop-filter: blur(22px) saturate(118%);
+      -webkit-backdrop-filter: blur(22px) saturate(118%);
+    }
   }
+}
+html.snv-tv-lite .vp-glass {
+  background: rgba(21, 24, 28, 0.88) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 @media (prefers-reduced-transparency: reduce) {
   .vp-glass {
@@ -450,12 +451,19 @@ const PlayerStyles: React.FC = () => (
 }
 
 .vp-sheet { background: rgba(29, 32, 37, 0.97); }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .vp-sheet {
-    background: rgba(29, 32, 37, 0.88);
-    backdrop-filter: blur(24px) saturate(118%);
-    -webkit-backdrop-filter: blur(24px) saturate(118%);
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .vp-sheet {
+      background: rgba(29, 32, 37, 0.88);
+      backdrop-filter: blur(24px) saturate(118%);
+      -webkit-backdrop-filter: blur(24px) saturate(118%);
+    }
   }
+}
+html.snv-tv-lite .vp-sheet {
+  background: rgba(29, 32, 37, 0.97) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 @media (prefers-reduced-transparency: reduce) {
   .vp-sheet {
@@ -486,7 +494,7 @@ const PlayerStyles: React.FC = () => (
 `}</style>
 );
 
-export const VideoPlayer: React.FC<VideoPlayerProps> = ({
+const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
   channel,
   epgSummary,
   allChannels,
@@ -502,12 +510,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   onSelectCategory,
   onPrevChannel,
   onNextChannel,
-  theaterMode,
-  onToggleTheater,
   onRefreshTokens,
   activeSourceId,
   sources,
   onSelectSource,
+  stbPreviewMode = false,
+  stbFullscreen = false,
+  onToggleStbFullscreen,
+  onStbFullscreenChange,
+  onResolutionChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -661,15 +672,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     hindiAppliedForChRef.current = '';
     setIsReconnecting(false);
     setBufferingDebounced(false, 0);
-  }, [channel?.id, channel?.streamUrl, setBufferingDebounced]);
+  }, [channel?.id, setBufferingDebounced]);
 
   const scheduleHideControls = useCallback(() => {
     setShowControls(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
       setShowControls(false);
-    }, 3400);
-  }, []);
+    }, stbFullscreen ? 3000 : 3400);
+  }, [stbFullscreen]);
 
   const cycleSoundBoost = useCallback(() => {
     const video = videoRef.current;
@@ -701,6 +712,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       scheduleHideControls();
     }
   }, [channel?.id, scheduleHideControls]);
+
+  useEffect(() => {
+    onResolutionChange?.(currentResolution);
+  }, [currentResolution, onResolutionChange]);
+
+  useEffect(() => {
+    if (stbFullscreen) {
+      scheduleHideControls();
+    }
+  }, [stbFullscreen, scheduleHideControls]);
 
   useEffect(() => {
     return () => {
@@ -1066,6 +1087,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (stuckMs > 8000 && !video.paused) {
         lastTimeProgressAtRef.current = now;
         stuckNudgeCountRef.current += 1;
+        if (stuckNudgeCountRef.current === 2 && channelRef.current?.cookie) {
+          onRefreshTokensRef.current().catch(() => { });
+        }
         if (engine === 'hls' && hlsRef.current) {
           try {
             const current = video.currentTime;
@@ -1170,12 +1194,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const getNextProxyMode = (currentMode: StreamProxyMode): StreamProxyMode | null => {
       if (currentMode === 'direct') {
         if (!triedModes.has('relay')) return 'relay';
-        if (!triedModes.has('corsproxy')) return 'corsproxy';
         return null;
       }
       if (currentMode === 'relay') {
         if (canPlayDirectWithQueryToken(activeChannel) && !triedModes.has('direct')) return 'direct';
-        if (!triedModes.has('corsproxy')) return 'corsproxy';
         return null;
       }
       return null;
@@ -1221,10 +1243,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       triedModes.add(proxyMode);
       await tearDownActiveEngines();
       if (cancelled) return;
-      const rawTarget = channel.proxyBase ? channel.innerUrl : channel.streamUrl;
+      const liveChannel = channelRef.current || activeChannel;
+      const rawTarget = liveChannel.proxyBase ? liveChannel.innerUrl : liveChannel.streamUrl;
       const resolvedTarget =
         proxyMode === 'direct'
-          ? rewriteUriForProxyMode(rawTarget, activeChannel, 'direct', appendCookieQuery, activeSourceId)
+          ? rewriteUriForProxyMode(rawTarget, liveChannel, 'direct', appendCookieQuery, activeSourceId)
           : rawTarget;
 
       if (targetEngine === 'hls') {
@@ -1236,9 +1259,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             config: Parameters<InstanceType<typeof BaseLoader>['load']>[1],
             callbacks: Parameters<InstanceType<typeof BaseLoader>['load']>[2]
           ) {
+            const currentCh = channelRef.current || activeChannel;
             const rewrittenUrl = rewriteUriForProxyMode(
               context.url,
-              activeChannel,
+              currentCh,
               proxyMode,
               appendCookieQuery,
               activeSourceId
@@ -1247,22 +1271,29 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           }
         }
 
+        const isLiteTv =
+          typeof document !== 'undefined' &&
+          document.documentElement.classList.contains('snv-tv-lite');
+
         const hls = new Hls({
-          lowLatencyMode: true,
-          liveSyncDurationCount: 3,
-          liveMaxLatencyDurationCount: 8,
-          maxBufferLength: 12,
-          maxMaxBufferLength: 24,
-          backBufferLength: 10,
-          maxBufferHole: 0.5,
+          lowLatencyMode: false,
+          liveSyncDurationCount: isLiteTv ? 4 : 3,
+          liveMaxLatencyDurationCount: isLiteTv ? 10 : 8,
+          maxBufferLength: isLiteTv ? 18 : 22,
+          maxMaxBufferLength: isLiteTv ? 32 : 42,
+          backBufferLength: isLiteTv ? 8 : 14,
+          maxBufferHole: 0.6,
           highBufferWatchdogPeriod: 2,
-          nudgeMaxRetry: 10,
-          manifestLoadingMaxRetry: 4,
-          manifestLoadingRetryDelay: 800,
-          levelLoadingMaxRetry: 4,
-          levelLoadingRetryDelay: 800,
+          nudgeMaxRetry: 12,
+          capLevelToPlayerSize: true,
+          abrEwmaDefaultEstimate: isLiteTv ? 850_000 : 1_200_000,
+          startLevel: -1,
+          manifestLoadingMaxRetry: 5,
+          manifestLoadingRetryDelay: 700,
+          levelLoadingMaxRetry: 5,
+          levelLoadingRetryDelay: 700,
           fragLoadingMaxRetry: 6,
-          fragLoadingRetryDelay: 800,
+          fragLoadingRetryDelay: 700,
           enableWorker: true,
           startFragPrefetch: true,
           loader: ProxyAwareHlsLoader as unknown as typeof Hls.DefaultConfig.loader,
@@ -1355,8 +1386,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               ) {
                 return;
               }
+              const currentCh = channelRef.current || activeChannel;
               request.uris = request.uris.map((uri) =>
-                rewriteUriForProxyMode(uri, channel, proxyMode, appendCookieQuery, activeSourceId)
+                rewriteUriForProxyMode(uri, currentCh, proxyMode, appendCookieQuery, activeSourceId)
               );
             });
             netEngine.registerResponseFilter((type, response) => {
@@ -1382,25 +1414,51 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             !caps.hevcSupported || forceAvcOnlyRef.current ? ['avc1'] : [];
           const preferredAudioCodecs =
             caps.ac3Supported || caps.eac3Supported ? [] : ['mp4a.40.2', 'mp4a.40.5'];
+          let resolvedClearKeys: Record<string, string> = { ...clearKeys };
+          if (Object.keys(resolvedClearKeys).length === 0 && activeChannel.licenseUrl) {
+            try {
+              const keyRes = await fetch(
+                `/api/clearkey?ch=${encodeURIComponent(activeChannel.id)}&url=${encodeURIComponent(
+                  activeChannel.licenseUrl
+                )}`,
+                { cache: 'no-store' }
+              );
+              if (keyRes.ok) {
+                const keyData = (await keyRes.json()) as { clearKeys?: Record<string, string> };
+                if (keyData?.clearKeys && Object.keys(keyData.clearKeys).length > 0) {
+                  resolvedClearKeys = keyData.clearKeys;
+                }
+              }
+            } catch {
+              // continue without resolved licenseUrl keys; Shaka will report DRM error if required
+            }
+          }
+          if (cancelled) return;
+          const isLiteTv =
+            typeof document !== 'undefined' &&
+            document.documentElement.classList.contains('snv-tv-lite');
+
           shakaPlayer.configure({
             drm: {
-              clearKeys,
+              clearKeys: resolvedClearKeys,
             },
             preferredAudioLanguage: 'hi',
             preferredVideoCodecs,
             preferredAudioCodecs,
             abr: {
               enabled: true,
-              defaultBandwidthEstimate: 2_600_000,
+              defaultBandwidthEstimate: isLiteTv ? 850_000 : 1_200_000,
+              restrictToElementSize: isLiteTv,
             },
             streaming: {
-              bufferingGoal: 15,
-              rebufferingGoal: 1.5,
-              segmentPrefetchLimit: 2,
+              bufferingGoal: isLiteTv ? 18 : 22,
+              rebufferingGoal: isLiteTv ? 3.5 : 2.5,
+              bufferBehind: isLiteTv ? 12 : 20,
+              segmentPrefetchLimit: 3,
               stallEnabled: true,
-              stallThreshold: 2.0,
-              gapDetectionThreshold: 0.3,
-              gapJumpTimerTime: 0.3,
+              stallThreshold: 3.0,
+              gapDetectionThreshold: 0.5,
+              gapJumpTimerTime: 0.4,
               allowMediaSourceRecoveries: true,
               ignoreTextStreamFailures: true,
               alwaysStreamText: false,
@@ -1471,7 +1529,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [
     playerReady,
     channel?.id,
-    channel?.streamUrl,
+    Boolean(channel?.streamUrl),
     retryCount,
     refreshTracksInfo,
     setBufferingDebounced,
@@ -1500,6 +1558,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       );
       setIsFullscreen(isFs);
       if (!isFs) {
+        onStbFullscreenChange?.(false);
         unlockOrientation();
       }
     };
@@ -1512,7 +1571,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       document.removeEventListener('MSFullscreenChange', onFs);
       unlockOrientation();
     };
-  }, []);
+  }, [onStbFullscreenChange]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -1560,8 +1619,42 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     ).orientation;
 
     const currentlyFs = Boolean(
-      document.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement
+      document.fullscreenElement ||
+        doc.webkitFullscreenElement ||
+        doc.msFullscreenElement ||
+        (stbPreviewMode && stbFullscreen)
     );
+
+    if (stbPreviewMode) {
+      const nextFs = !currentlyFs;
+      onStbFullscreenChange?.(nextFs);
+      if (!onStbFullscreenChange) {
+        onToggleStbFullscreen?.();
+      }
+      try {
+        if (nextFs) {
+          if (el?.requestFullscreen) {
+            await el.requestFullscreen();
+          } else if (el?.webkitRequestFullscreen) {
+            await el.webkitRequestFullscreen();
+          }
+          if (orientation?.lock) {
+            await orientation.lock('landscape').catch(() => { });
+          }
+        } else {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+            await doc.webkitExitFullscreen();
+          }
+          orientation?.unlock?.();
+        }
+      } catch {
+        // Fallback CSS 100vw x 100dvh fixed fullscreen stays active cleanly
+      }
+      scheduleHideControls();
+      return;
+    }
 
     try {
       if (!currentlyFs) {
@@ -1600,10 +1693,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       // ignore
     }
     scheduleHideControls();
-  }, [scheduleHideControls]);
+  }, [scheduleHideControls, stbPreviewMode, stbFullscreen, onToggleStbFullscreen, onStbFullscreenChange]);
 
   const handleVideoSurfaceClick = useCallback(
     (e: React.MouseEvent<HTMLVideoElement>) => {
+      const isCurrentlyExpanded = isFullscreen || Boolean(stbFullscreen);
+      if (stbPreviewMode && !isCurrentlyExpanded) {
+        const video = videoRef.current;
+        if (video && video.muted) {
+          video.muted = false;
+          video.volume = 1;
+          setAutoplayMutedHint(false);
+        }
+        scheduleHideControls();
+        return;
+      }
       const isTouchDevice =
         (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches) ||
         window.innerWidth < 768;
@@ -1619,7 +1723,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         togglePlay();
       }
     },
-    [showControls, settingsOpen, scheduleHideControls, togglePlay]
+    [showControls, settingsOpen, scheduleHideControls, togglePlay, stbPreviewMode, isFullscreen, stbFullscreen]
   );
 
   useEffect(() => {
@@ -1638,6 +1742,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const onRemotePlayPause = () => togglePlay();
     const onRemoteMute = () => cycleSoundBoost();
     const onRemoteFullscreen = () => toggleFullscreen();
+    const onRemoteFit = () => cycleFitMode();
     const onWakeOsd = () => scheduleHideControls();
     const onRemoteBack = (e: Event) => {
       if (guideDrawerOpen) {
@@ -1660,6 +1765,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     window.addEventListener('snv-tv-playpause', onRemotePlayPause);
     window.addEventListener('snv-tv-mute', onRemoteMute);
     window.addEventListener('snv-tv-fullscreen', onRemoteFullscreen);
+    window.addEventListener('snv-tv-fit', onRemoteFit);
     window.addEventListener('snv-tv-wake-osd', onWakeOsd);
     window.addEventListener('snv-tv-back', onRemoteBack);
     return () => {
@@ -1667,6 +1773,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       window.removeEventListener('snv-tv-playpause', onRemotePlayPause);
       window.removeEventListener('snv-tv-mute', onRemoteMute);
       window.removeEventListener('snv-tv-fullscreen', onRemoteFullscreen);
+      window.removeEventListener('snv-tv-fit', onRemoteFit);
       window.removeEventListener('snv-tv-wake-osd', onWakeOsd);
       window.removeEventListener('snv-tv-back', onRemoteBack);
     };
@@ -1807,10 +1914,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return list.slice(0, 80);
   }, [allChannels, allEpgSummary, activeCategory, favorites, recentIds, drawerFilter]);
 
+  const expandedFullscreen = isFullscreen || Boolean(stbFullscreen);
   const nowProg = epgSummary?.now || null;
   const progressPct = nowProg ? getProgressPercent(nowProg.start, nowProg.stop, nowMs) : 0;
-  const osdVisible =
-    showControls || !isPlaying || Boolean(streamError) || guideDrawerOpen || settingsOpen;
+  const osdVisible = stbPreviewMode && !expandedFullscreen
+    ? Boolean(streamError) || guideDrawerOpen || settingsOpen || showControls
+    : showControls || !isPlaying || Boolean(streamError) || guideDrawerOpen || settingsOpen;
 
   const FOCUS_RING =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/85';
@@ -1841,10 +1950,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           setShowControls(false);
         }
       }}
-      className={`relative w-full select-none overflow-hidden bg-black ${isFullscreen
-        ? 'fixed inset-0 z-50 h-[100dvh] w-[100vw] rounded-none'
-        : theaterMode
-          ? 'aspect-video max-h-[72dvh] border-y border-white/[0.10] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)] lg:rounded-2xl lg:border'
+      className={`relative w-full select-none overflow-hidden bg-black ${expandedFullscreen
+        ? 'fixed inset-0 z-[9999] h-[100dvh] w-[100vw] rounded-none'
+        : stbPreviewMode
+          ? 'aspect-video w-full rounded-xl border border-white/[0.12] shadow-[0_18px_46px_-22px_rgba(0,0,0,0.9)]'
           : 'aspect-video max-h-[58dvh] border-y border-white/[0.10] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)] lg:rounded-2xl lg:border'
         }`}
     >
@@ -1855,6 +1964,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         playsInline
         crossOrigin="anonymous"
         onClick={handleVideoSurfaceClick}
+        onDoubleClick={() => {
+          if (stbPreviewMode) {
+            toggleFullscreen();
+          } else {
+            onToggleStbFullscreen?.();
+          }
+        }}
         style={{ objectFit: fitMode, objectPosition: 'center' }}
         className={`absolute inset-0 h-full w-full max-h-none max-w-none cursor-pointer bg-black ${objectFitClass}`}
       />
@@ -2127,22 +2243,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 <div className="vp-glass flex items-center gap-0.5 rounded-full p-1">
                   <button
                     type="button"
-                    onClick={onToggleTheater}
-                    aria-label={theaterMode ? 'Smaller player' : 'Bigger player'}
-                    title={theaterMode ? 'Smaller player' : 'Bigger player'}
-                    className={`hidden xl:flex ${iconBtn(theaterMode)}`}
-                  >
-                    <Icon.Theater className="h-[17px] w-[17px]" />
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={toggleFullscreen}
-                    aria-label={isFullscreen ? 'Leave full screen' : 'Full screen'}
-                    title={isFullscreen ? 'Leave full screen' : 'Full screen'}
+                    aria-label={expandedFullscreen ? 'Leave full screen' : 'Full screen'}
+                    title={expandedFullscreen ? 'Leave full screen' : 'Full screen'}
                     className={iconBtn()}
                   >
-                    <Icon.Fullscreen active={isFullscreen} className="h-[17px] w-[17px]" />
+                    <Icon.Fullscreen active={expandedFullscreen} className="h-[17px] w-[17px]" />
                   </button>
                 </div>
               </div>
@@ -2187,7 +2293,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           const settingsModal = (
             <div
               className={
-                isFullscreen
+                expandedFullscreen
                   ? 'absolute inset-0 z-40 flex items-end justify-center sm:items-center sm:justify-center'
                   : 'fixed inset-0 z-[85] flex items-end justify-center sm:items-center sm:justify-center'
               }
@@ -2357,7 +2463,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             </div>
           );
 
-          if (!isFullscreen && typeof document !== 'undefined') {
+          if (!expandedFullscreen && typeof document !== 'undefined') {
             return createPortal(settingsModal, document.body);
           }
           return settingsModal;
@@ -2371,7 +2477,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           const channelGuideDrawer = (
             <div
               className={
-                isFullscreen
+                expandedFullscreen
                   ? 'absolute inset-0 z-30 flex justify-end'
                   : 'fixed inset-0 z-[80] flex justify-end'
               }
@@ -2580,7 +2686,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             </div>
           );
 
-          if (!isFullscreen && typeof document !== 'undefined') {
+          if (!expandedFullscreen && typeof document !== 'undefined') {
             return createPortal(channelGuideDrawer, document.body);
           }
           return channelGuideDrawer;
@@ -2588,3 +2694,5 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     </div>
   );
 };
+
+export const VideoPlayer = memo(VideoPlayerComponent);
