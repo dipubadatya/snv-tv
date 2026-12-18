@@ -271,6 +271,7 @@ function findNextSpatialTarget(
 }
 
 export interface TVNavigationOptions {
+  enabled?: boolean;
   onBack: () => void;
   onChannelSurf: (delta: number) => void;
   onToggleGuide?: () => void;
@@ -281,6 +282,7 @@ export interface TVNavigationOptions {
 }
 
 export function useTVNavigation({
+  enabled = true,
   onBack,
   onChannelSurf,
   onToggleGuide,
@@ -292,6 +294,8 @@ export function useTVNavigation({
   const remoteFocusedElRef = useRef<HTMLElement | null>(null);
   const lastCursorElRef = useRef<HTMLElement | null>(null);
   const applyingFocusRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
   const onChannelSurfRef = useRef(onChannelSurf);
@@ -370,6 +374,7 @@ export function useTVNavigation({
       const activeEl = document.activeElement as HTMLElement | null;
       const typing = isTextInputElement(activeEl);
       const trapRoot = getActiveTrapRoot();
+      if (!enabledRef.current && !trapRoot) return;
 
       // Special input exit rules: ArrowDown or Escape inside Search leaves input cleanly
       if (typing && activeEl) {

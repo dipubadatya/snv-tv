@@ -11,6 +11,7 @@ export interface Channel {
   priority: number;
   manifestType: string;
   licenseType: string;
+  licenseUrl?: string;
   clearKeys: Record<string, string> | null;
   drm?: {
     type: 'clearkey';
