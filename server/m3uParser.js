@@ -556,10 +556,11 @@ function normalizeClearKeyPart(val) {
   return base64UrlToHex(val);
 }
 
-function parseClearKeys(licenseType, licenseKeyRaw) {
+export function parseClearKeys(licenseType, licenseKeyRaw) {
   if (!licenseKeyRaw) return null;
   const lt = String(licenseType || '').trim().toLowerCase();
   let raw = licenseKeyRaw.trim();
+  if (/^https?:\/\//i.test(raw)) return null;
   const clearKeys = {};
 
   const hasExplicitClearKey = lt.includes('clearkey');
@@ -746,10 +747,11 @@ export function parseM3URaw(rawText, options = {}) {
       const isHD = /\b(HD\+?|FHD|4K|UHD|1080p|720p)\b/i.test(cur.rawName);
 
       const rawLicenseType = cur.kodiprop['inputstream.adaptive.license_type'] || 'none';
-      const licenseKeyRaw = cur.kodiprop['inputstream.adaptive.license_key'] || '';
-      const clearKeys = parseClearKeys(rawLicenseType, licenseKeyRaw);
+      const licenseKeyRaw = (cur.kodiprop['inputstream.adaptive.license_key'] || '').trim();
+      const licenseUrl = /^https?:\/\//i.test(licenseKeyRaw) ? licenseKeyRaw : '';
+      const clearKeys = licenseUrl ? null : parseClearKeys(rawLicenseType, licenseKeyRaw);
       const drm = buildDrmConfig(clearKeys);
-      const licenseType = drm ? 'clearkey' : rawLicenseType;
+      const licenseType = drm || licenseUrl ? 'clearkey' : rawLicenseType;
 
       const kodiManifest = cur.kodiprop['inputstream.adaptive.manifest_type'] || '';
       const manifestType = detectStreamManifestType(kodiManifest, urlInfo.innerUrl);
@@ -781,6 +783,7 @@ export function parseM3URaw(rawText, options = {}) {
           priority: basePriority,
           manifestType,
           licenseType,
+          ...(licenseUrl ? { licenseUrl } : {}),
           clearKeys,
           ...(drm ? { drm } : {}),
           cookie: cur.cookie,

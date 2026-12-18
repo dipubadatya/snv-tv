@@ -10,6 +10,7 @@ import {
   DEFAULT_SOURCE_ID,
   PLAYLIST_SOURCES,
   mergeParsedPlaylists,
+  parseClearKeys,
   parseM3URaw,
 } from './m3uParser.js';
 import { epgService } from './epgService.js';
@@ -166,20 +167,14 @@ function resolveHlsPlaylistUrls(m3u8Text, baseUrl) {
     .join('\n');
 }
 
-const PLAYLIST_PROXY_BUILDERS = [
-  (target) => target,
-  (target) => `https://corsproxy.io/?url=${encodeURIComponent(target)}`,
-  (target) => `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`,
-];
-
 async function fetchTextWithCorsFallback(targetUrl, timeoutMs = 20000) {
   let lastErr = null;
-  for (let i = 0; i < PLAYLIST_PROXY_BUILDERS.length; i++) {
-    const fetchUrl = PLAYLIST_PROXY_BUILDERS[i](targetUrl);
+  const maxAttempts = 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(fetchUrl, {
+      const response = await fetch(targetUrl, {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36',
@@ -190,12 +185,13 @@ async function fetchTextWithCorsFallback(targetUrl, timeoutMs = 20000) {
       });
       clearTimeout(timer);
       if (!response.ok) {
-        lastErr = new Error(`HTTP ${response.status} via ${i === 0 ? 'direct' : 'fallback proxy ' + i}`);
+        lastErr = new Error(`HTTP ${response.status}`);
+        if (response.status >= 400 && response.status < 500) break;
         continue;
       }
       const text = await response.text();
       if (!text || !text.trim()) {
-        lastErr = new Error(`Empty response via ${i === 0 ? 'direct' : 'fallback proxy ' + i}`);
+        lastErr = new Error('Empty response');
         continue;
       }
       return { text, finalUrl: response.url || targetUrl };
@@ -204,7 +200,7 @@ async function fetchTextWithCorsFallback(targetUrl, timeoutMs = 20000) {
       lastErr = err instanceof Error ? err : new Error(String(err));
     }
   }
-  throw lastErr || new Error('Failed to fetch playlist from all endpoints');
+  throw lastErr || new Error('Failed to fetch playlist from upstream endpoint');
 }
 
 function buildM3UFromEntries(entries) {
@@ -741,7 +737,8 @@ app.get('/api/playlist', async (req, res) => {
   }
 });
 
-const DEFAULT_STREAM_UA = 'plaYtv/7.0.8 (Linux; Android 10)';
+const DEFAULT_STREAM_UA = 'PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7';
+const LEGACY_STREAM_UA = 'plaYtv/7.0.8 (Linux; Android 10)';
 const DEFAULT_STREAM_REFERER = 'https://www.jiotv.com/';
 
 /**
@@ -854,26 +851,28 @@ async function handleStreamProxy(req, res) {
 
     if (clientClosed) return { response: null, strategy, cookie };
 
-    // Strategy 1b: If channel had a custom UA/Referer and got 403/401, retry with standard JioTV spoofed headers
-    if (
-      response &&
-      (response.status === 403 || response.status === 401) &&
-      (ua !== DEFAULT_STREAM_UA || referrer !== DEFAULT_STREAM_REFERER)
-    ) {
-      try {
-        const spoofRes = await fetchUpstream(
-          targetUrl,
-          DEFAULT_STREAM_UA,
-          cookie,
-          DEFAULT_STREAM_REFERER,
-          extraHeaders
-        );
-        if (spoofRes.ok) {
-          response = spoofRes;
-          strategy = 'spoofed-jiotv';
+    // Strategy 1b: If channel got 403/401, retry with standard JioTV / legacy spoofed headers
+    if (response && (response.status === 403 || response.status === 401)) {
+      const fallbackUAs = [DEFAULT_STREAM_UA, LEGACY_STREAM_UA].filter(
+        (cand, idx, arr) => cand && cand !== ua && arr.indexOf(cand) === idx
+      );
+      for (const fallbackUa of fallbackUAs) {
+        try {
+          const spoofRes = await fetchUpstream(
+            targetUrl,
+            fallbackUa,
+            cookie,
+            DEFAULT_STREAM_REFERER,
+            extraHeaders
+          );
+          if (spoofRes.ok) {
+            response = spoofRes;
+            strategy = 'spoofed-jiotv';
+            break;
+          }
+        } catch {
+          // continue fallback UAs
         }
-      } catch {
-        // keep Strategy 1 response
       }
     }
 
@@ -1049,6 +1048,43 @@ async function handleStreamProxy(req, res) {
     return res.end();
   }
 }
+
+app.get('/api/clearkey', async (req, res) => {
+  const targetUrl = String(req.query.url || '').trim();
+  const chId = String(req.query.ch || '').trim();
+  if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+    return res.status(400).json({ error: 'Missing or invalid url query param' });
+  }
+  const ch = chId ? channelLookup.get(chId) : undefined;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const upstream = await fetch(targetUrl, {
+      headers: {
+        'User-Agent': ch?.userAgent || DEFAULT_STREAM_UA,
+        Referer: ch?.referrer || DEFAULT_STREAM_REFERER,
+        Accept: 'application/json, text/plain, */*',
+        ...(ch?.cookie ? { Cookie: ch.cookie } : {}),
+      },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: `ClearKey license HTTP ${upstream.status}` });
+    }
+    const body = await upstream.text();
+    const clearKeys = parseClearKeys('clearkey', body);
+    if (!clearKeys) {
+      return res.status(422).json({ error: 'No valid ClearKey entries returned' });
+    }
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res.json({ ok: true, clearKeys });
+  } catch (err) {
+    clearTimeout(timer);
+    return res.status(502).json({ error: err?.message || 'ClearKey license fetch failed' });
+  }
+});
 
 app.get('/api/stream-proxy', handleStreamProxy);
 app.get('/api/stream', handleStreamProxy);
