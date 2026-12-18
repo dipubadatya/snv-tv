@@ -8,7 +8,6 @@ import {
   Flame,
   Globe,
   GraduationCap,
-  Heart,
   LayoutGrid,
   Music2,
   Newspaper,
@@ -168,6 +167,7 @@ html.snv-tv-lite .snv-stb-pane {
 }
 .snv-stb-scroll {
   scrollbar-width: none;
+  contain: layout style;
 }
 .snv-stb-scroll::-webkit-scrollbar {
   display: none;
@@ -545,14 +545,14 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
   useEffect(() => {
     const el = categoryRefs.current[safeCategoryIdx];
     if (el) {
-      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
     }
   }, [safeCategoryIdx]);
 
   useEffect(() => {
     const el = channelRefs.current[safeChannelIdx];
     if (el) {
-      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
     }
   }, [safeChannelIdx]);
 
@@ -577,10 +577,11 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
         onSelectChannel(ch);
         return;
       }
+      // Slight debounce during D-pad hold prevents mid-scroll HLS/Shaka buffering churn on TVs
       tuneTimerRef.current = window.setTimeout(() => {
         tuneTimerRef.current = null;
         onSelectChannel(ch);
-      }, 95);
+      }, 210);
     },
     [onSelectChannel]
   );
@@ -669,16 +670,22 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
     }
   }, []);
 
-  const focusNavbar = useCallback(() => {
-    const controls = getVisibleNavbarControls();
-    if (controls.length > 0) {
-      setFocusZone('navbar');
-      const liveTab = controls.find((el) => el.getAttribute('aria-selected') === 'true');
-      (liveTab || controls[0]).focus({ preventScroll: true });
-      return true;
-    }
-    return false;
-  }, []);
+  const lastZoneBeforeNavbarRef = useRef<'categories' | 'channels'>('channels');
+
+  const focusNavbar = useCallback(
+    (fromZone: 'categories' | 'channels' = 'channels') => {
+      lastZoneBeforeNavbarRef.current = fromZone;
+      const controls = getVisibleNavbarControls();
+      if (controls.length > 0) {
+        setFocusZone('navbar');
+        const liveTab = controls.find((el) => el.getAttribute('aria-selected') === 'true');
+        (liveTab || controls[0]).focus({ preventScroll: true });
+        return true;
+      }
+      return false;
+    },
+    []
+  );
 
   // Unified Smart TV / Android TV Remote D-Pad, Keyboard, Color Keys, & 0-9 Dial Handler
   useEffect(() => {
@@ -727,6 +734,7 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
         key === 'Select' ||
         key === ' ' ||
         e.code === 'Space' ||
+        e.code === 'NumpadEnter' ||
         code === 13 ||
         code === 23;
 
@@ -741,6 +749,20 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
         code === 10009 ||
         code === 461 ||
         code === 4;
+
+      // Global hardware Mute & Info keys
+      if (key === 'AudioVolumeMute' || key === 'Mute' || code === 173) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('snv-tv-mute'));
+        return;
+      }
+      if (key === 'Info' || code === 457) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('snv-tv-wake-osd'));
+        return;
+      }
 
       // Media Play/Pause (global across preview & fullscreen)
       if (
@@ -759,13 +781,29 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
       }
 
       // Direct Channel Up / Channel Down remote keys (anywhere)
-      if (key === 'PageUp' || key === 'ChannelUp' || code === 33 || code === 427) {
+      if (
+        key === 'PageUp' ||
+        key === 'ChannelUp' ||
+        key === 'XF86ChannelUp' ||
+        key === 'MediaTrackPrevious' ||
+        code === 33 ||
+        code === 427 ||
+        code === 177
+      ) {
         e.preventDefault();
         e.stopPropagation();
         focusChannelAt(safeChannelIdx > 0 ? safeChannelIdx - 1 : filteredChannels.length - 1, true);
         return;
       }
-      if (key === 'PageDown' || key === 'ChannelDown' || code === 34 || code === 428) {
+      if (
+        key === 'PageDown' ||
+        key === 'ChannelDown' ||
+        key === 'XF86ChannelDown' ||
+        key === 'MediaTrackNext' ||
+        code === 34 ||
+        code === 428 ||
+        code === 176
+      ) {
         e.preventDefault();
         e.stopPropagation();
         focusChannelAt((safeChannelIdx + 1) % Math.max(1, filteredChannels.length), true);
@@ -801,7 +839,11 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
           e.preventDefault();
           e.stopPropagation();
           blurActiveIfInsideHeader();
-          setFocusZone('channels');
+          setFocusZone(
+            lastZoneBeforeNavbarRef.current === 'channels' && filteredChannels.length === 0
+              ? 'categories'
+              : lastZoneBeforeNavbarRef.current
+          );
           return;
         }
         if (focusZone === 'actions') {
@@ -917,7 +959,11 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
           e.preventDefault();
           e.stopPropagation();
           blurActiveIfInsideHeader();
-          setFocusZone(filteredChannels.length > 0 ? 'channels' : 'categories');
+          setFocusZone(
+            lastZoneBeforeNavbarRef.current === 'channels' && filteredChannels.length === 0
+              ? 'categories'
+              : lastZoneBeforeNavbarRef.current
+          );
           return;
         }
         if (isOkKey) {
@@ -1017,18 +1063,18 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
         e.stopPropagation();
         if (focusZone === 'categories') {
           if (safeCategoryIdx === 0) {
-            focusNavbar();
+            focusNavbar('categories');
           } else {
             selectCategoryAt(safeCategoryIdx - 1);
           }
         } else if (focusZone === 'channels') {
           if (safeChannelIdx === 0) {
-            focusNavbar();
+            focusNavbar('channels');
           } else {
             focusChannelAt(safeChannelIdx - 1, false);
           }
         } else if (focusZone === 'actions') {
-          focusNavbar();
+          focusNavbar('channels');
         }
         return;
       }
@@ -1329,61 +1375,68 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
         </aside>
 
         {/* ================================================================ */}
-        {/* COLUMN 2 (Middle - 35%): Channel List                           */}
+        {/* COLUMN 2 (Middle): Channel List (Matched to CategorySidebar UI)  */}
         {/* ================================================================ */}
         <section
           aria-label="Channel List"
           className="snv-stb-pane order-3 mx-3.5 flex max-h-[46dvh] min-h-[250px] flex-1 flex-col overflow-hidden rounded-2xl border md:order-2 md:mx-0 md:max-h-none md:min-h-0 md:min-w-0 md:flex-1"
         >
-          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 sm:px-4">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-[14px] font-semibold tracking-[-0.01em] text-white">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-semibold tracking-[-0.015em] text-white">
                 {searchQuery.trim() ? `Search: ${searchQuery.trim()}` : selectedCategory?.label}
-              </span>
-              <span className="shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white/55">
-                {filteredChannels.length}
-              </span>
+              </p>
+              <p className="mt-0.5 truncate text-[12px] text-white/48">
+                {filteredChannels.length.toLocaleString()}{' '}
+                {filteredChannels.length === 1 ? 'channel' : 'channels'}
+              </p>
             </div>
 
             <button
               type="button"
               onClick={() => (searchOpen ? closeSearch() : openSearch())}
               title="Search channels (Yellow / /)"
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.045] px-2.5 text-[11.5px] font-medium text-white/75 transition-colors hover:bg-white/[0.10] hover:text-white"
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors duration-150 ${
+                searchOpen || searchQuery
+                  ? 'border-white bg-white text-[#1D2025]'
+                  : 'border-white/[0.12] bg-white/[0.06] text-white/75 hover:bg-white/[0.12] hover:text-white'
+              }`}
             >
-              <Search className="h-3 w-3" />
+              <Search className="h-3.5 w-3.5" />
               <span>Filter</span>
             </button>
           </div>
 
           {(searchOpen || searchQuery) && (
-            <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#191C20] px-3.5 py-2">
-              <Search className="h-3.5 w-3.5 shrink-0 text-white/50" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Filter by channel number, name or show..."
-                className="min-w-0 flex-1 bg-transparent text-[13px] text-white placeholder:text-white/38 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={closeSearch}
-                aria-label="Clear search"
-                className="flex h-6 w-6 items-center justify-center rounded-full text-white/55 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+            <div className="border-b border-white/[0.08] px-3 py-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/45" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="Search channel, number or show"
+                  className="h-10 w-full rounded-full border border-white/[0.12] bg-white/[0.07] pl-9 pr-9 text-[13.5px] text-white outline-none transition-colors duration-150 placeholder:text-white/42 focus:border-white/30 focus:bg-white/[0.10]"
+                />
+                <button
+                  type="button"
+                  onClick={closeSearch}
+                  aria-label="Clear search"
+                  className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/[0.10] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
-          <div className="snv-stb-scroll flex-1 overflow-y-auto p-2">
+          <div className="snv-stb-scroll flex-1 overflow-y-auto px-2.5 pb-3 pt-2">
             {visibleChannels.length === 0 ? (
               <div className="flex h-full min-h-[160px] flex-col items-center justify-center p-6 text-center">
                 <Tv className="mb-2 h-6 w-6 text-white/25" />
-                <p className="text-[13.5px] font-medium text-white/75">No matching channels</p>
-                <p className="mt-1 text-[12px] text-white/42">
+                <p className="text-[14px] font-medium text-white/80">No matching channels</p>
+                <p className="mt-1 text-[12px] text-white/45">
                   Switch category or clear your filter.
                 </p>
               </div>
@@ -1397,79 +1450,128 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
                   const chFav = favorites.has(ch.id);
 
                   return (
-                    <button
+                    <div
                       key={ch.id}
-                      ref={(el) => {
-                        channelRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      onClick={() => {
-                        blurActiveIfInsideHeader();
-                        setFocusZone('channels');
-                        focusChannelAt(idx, true);
-                      }}
-                      onDoubleClick={() => {
-                        blurActiveIfInsideHeader();
-                        setFocusZone('channels');
-                        focusChannelAt(idx, true);
-                        enterFullscreen();
-                      }}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-transform duration-150 ${
+                      className={`group relative flex min-h-[56px] w-full items-center gap-1 rounded-2xl border transition-colors duration-150 ${
                         isFocused
-                          ? 'snv-stb-focused'
+                          ? 'border-white bg-white text-[#1D2025] shadow-[0_10px_30px_-18px_rgba(255,255,255,0.65)]'
                           : isSelected
-                            ? 'snv-stb-selected-idle text-white'
-                            : 'border-transparent bg-white/[0.015] text-white/82 hover:bg-white/[0.06] hover:text-white'
+                            ? 'border-white/[0.22] bg-white/[0.09] text-white'
+                            : 'border-transparent bg-white/[0.025] text-white/86 hover:border-white/[0.12] hover:bg-white/[0.075] hover:text-white'
                       }`}
                     >
-                      <span
-                        className={`w-8 shrink-0 text-right text-[12px] font-semibold tabular-nums ${
-                          isFocused ? 'text-[#1D2025]/65' : 'text-white/45'
-                        }`}
+                      {isFocused && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-r bg-[#1D2025]"
+                        />
+                      )}
+                      {!isFocused && isSelected && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-r bg-white"
+                        />
+                      )}
+
+                      <button
+                        ref={(el) => {
+                          channelRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        onClick={() => {
+                          blurActiveIfInsideHeader();
+                          setFocusZone('channels');
+                          focusChannelAt(idx, true);
+                        }}
+                        onDoubleClick={() => {
+                          blurActiveIfInsideHeader();
+                          setFocusZone('channels');
+                          focusChannelAt(idx, true);
+                          enterFullscreen();
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1 text-left focus:outline-none"
                       >
-                        {chNum}
-                      </span>
+                        <span
+                          className={`min-w-[32px] shrink-0 rounded-full px-1.5 py-0.5 text-center text-[11.5px] font-semibold tabular-nums ${
+                            isFocused
+                              ? 'bg-[#1D2025]/[0.08] text-[#1D2025]/70'
+                              : isSelected
+                                ? 'bg-white/[0.14] text-white'
+                                : 'bg-white/[0.06] text-white/55'
+                          }`}
+                        >
+                          {chNum}
+                        </span>
 
-                      <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
+                        <ChannelLogo src={ch.logo} name={ch.name} size="sm" />
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <span className="min-w-0 flex-1">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`truncate text-[14.5px] font-medium tracking-[-0.01em] ${
+                                isFocused ? 'text-[#1D2025]' : 'text-white/92'
+                              }`}
+                            >
+                              {ch.name}
+                            </span>
+
+                            {ch.isHD && (
+                              <span
+                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  isFocused
+                                    ? 'bg-[#1D2025]/[0.08] text-[#1D2025]/70'
+                                    : isSelected
+                                      ? 'bg-white/[0.14] text-white'
+                                      : 'bg-white/[0.07] text-white/60'
+                                }`}
+                              >
+                                HD
+                              </span>
+                            )}
+                          </span>
+
                           <span
-                            className={`truncate text-[13.5px] font-semibold leading-tight ${
-                              isFocused ? 'text-[#1D2025]' : 'text-white'
+                            className={`mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-[12px] ${
+                              isFocused ? 'text-[#1D2025]/58' : 'text-white/45'
                             }`}
                           >
-                            {ch.name}
+                            {isSelected && (
+                              <span
+                                className="h-[6px] w-[6px] shrink-0 rounded-full"
+                                style={{ background: isFocused ? '#1D2025' : OK }}
+                              />
+                            )}
+                            <span className="truncate">
+                              {liveProgram || `${ch.language} · ${ch.genre}`}
+                            </span>
                           </span>
-                          {chFav && (
-                            <Star
-                              className="h-3 w-3 shrink-0"
-                              style={{ color: FAV }}
-                              fill={FAV}
-                            />
-                          )}
-                        </div>
-                        <p
-                          className={`mt-0.5 truncate text-[11.5px] leading-tight ${
-                            isFocused ? 'text-[#1D2025]/68' : 'text-white/45'
-                          }`}
-                        >
-                          {liveProgram || `${ch.language} · ${ch.genre}`}
-                        </p>
-                      </div>
-
-                      {ch.isHD && (
-                        <span
-                          className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                            isFocused
-                              ? 'border-[#1D2025]/15 bg-[#1D2025]/[0.08] text-[#1D2025]/75'
-                              : 'border-white/15 bg-white/[0.06] text-white/65'
-                          }`}
-                        >
-                          HD
                         </span>
-                      )}
-                    </button>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(ch.id);
+                        }}
+                        aria-label={
+                          chFav
+                            ? `Remove ${ch.name} from favourites`
+                            : `Add ${ch.name} to favourites`
+                        }
+                        title={chFav ? 'Remove from favourites' : 'Add to favourites'}
+                        className={`mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-opacity duration-150 ${
+                          chFav
+                            ? ''
+                            : isFocused
+                              ? 'text-[#1D2025]/45 hover:bg-[#1D2025]/10 hover:text-[#1D2025]'
+                              : 'text-white/35 opacity-0 hover:bg-white/[0.10] hover:text-white group-hover:opacity-100'
+                        }`}
+                        style={chFav ? { color: FAV } : undefined}
+                      >
+                        <Star className="h-4 w-4" fill={chFav ? FAV : 'none'} />
+                      </button>
+                    </div>
                   );
                 })}
                 {visibleChannelCount < filteredChannels.length && (
@@ -1488,7 +1590,7 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
           className="contents md:order-3 md:flex md:w-[42%] md:shrink-0 md:flex-col md:gap-3"
         >
           {/* Top Half: 16:9 Live Preview Video Player (Pinned Top on Mobile, Top of Column 3 on PC/TV) */}
-          <div className="order-1 sticky top-0 z-20 shrink-0 border-b border-white/[0.08] bg-[#14161A] md:static md:rounded-2xl md:border md:border-white/[0.095] md:bg-black/40 md:p-2">
+          <div className="order-1 sticky top-0 z-20 shrink-0 border-b border-white/[0.08] bg-[#14161A] md:static md:border-b-0 md:bg-transparent">
             <VideoPlayer
               channel={previewChannel}
               epgSummary={previewChannel ? epgSummary[previewChannel.id] || null : null}
@@ -1520,154 +1622,178 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
             />
           </div>
 
-          {/* Bottom Half: EPG Metadata + Quick Action Footer */}
+          {/* Bottom Half: EPG Metadata (Matched to Categories & Channels Design) */}
           <div className="snv-stb-pane order-4 mx-3.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border md:mx-0">
-            <div className="snv-stb-scroll flex-1 overflow-y-auto p-3.5">
+            {previewChannel && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <ChannelLogo src={previewChannel.logo} name={previewChannel.name} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-semibold tracking-[-0.015em] text-white">
+                      {previewChannel.name}
+                    </p>
+                    <p className="mt-0.5 truncate text-[12px] text-white/48">
+                      CH {String(previewChannel.channelNumber ?? previewChannel.channelNo).padStart(2, '0')}
+                      {' · '}
+                      {previewChannel.language}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-full bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/75">
+                    {qualityBadge}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(previewChannel.id)}
+                    aria-label={isFav ? 'Remove from favourites' : 'Add to favourites'}
+                    title={isFav ? 'Remove from favourites' : 'Add to favourites'}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors duration-150 ${
+                      isFav
+                        ? 'bg-white/[0.08]'
+                        : 'text-white/50 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                    style={isFav ? { color: FAV } : undefined}
+                  >
+                    <Star className="h-4 w-4" fill={isFav ? FAV : 'none'} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="snv-stb-scroll flex-1 overflow-y-auto px-3 pb-3 pt-2.5">
               {previewChannel ? (
                 <>
-                  {/* Channel Header + Fullscreen Button */}
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[12px] font-semibold tabular-nums text-white/55">
-                          CH{' '}
-                          {String(
-                            previewChannel.channelNumber ?? previewChannel.channelNo
-                          ).padStart(2, '0')}
-                        </span>
-                        <span className="rounded border border-white/[0.14] bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-white/85">
-                          {qualityBadge}
-                        </span>
-                        {isFav && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                            style={{ background: 'rgba(229, 184, 92, 0.14)', color: FAV }}
-                          >
-                            <Heart className="h-2.5 w-2.5" fill={FAV} />
-                            FAV
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="mt-1 truncate text-[16px] font-semibold tracking-[-0.015em] text-white lg:text-[17px]">
-                        {previewChannel.name}
-                      </h2>
-                    </div>
-                  </div>
-
-                  {/* Now Playing Card with Show Thumbnail & Clean Timing */}
-                  <div
-                    className="mt-3 rounded-xl border border-white/[0.08] p-3"
-                    style={{ background: '#191C20' }}
-                  >
-                    <div className="flex items-center gap-3">
-                      <ShowArtwork
-                        src={nowProg?.icon}
-                        film={nowProg ? isFilmProgramme(nowProg) : false}
-                        className="h-[52px] w-[88px] rounded-lg sm:h-[58px] sm:w-[100px]"
-                        iconClass="h-4 w-4"
-                      />
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em]"
-                            style={{ color: OK }}
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ background: OK }}
-                            />
-                            On now
-                          </span>
-
-                          {nowProg && (
-                            <span className="truncate text-[11px] font-medium tabular-nums text-white/55">
-                              {formatRemaining(nowProg.stop, nowMs)}
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="mt-1 truncate text-[14px] font-semibold text-white">
-                          {nowProg
-                            ? nowProg.title
-                            : `${previewChannel.language} · ${previewChannel.genre} Live`}
-                        </p>
-
-                        <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-white/50">
-                          {nowProg
-                            ? `${formatStbTimeRange(nowProg.start, nowProg.stop)} · ${formatDuration(
-                                nowProg.stop - nowProg.start
-                              )}`
-                            : `${previewChannel.language} · ${previewChannel.genre}`}
-                        </p>
-                      </div>
-                    </div>
-
-                    {nowProg?.desc && (
-                      <p className="mt-2 line-clamp-2 text-[11.5px] leading-relaxed text-white/50">
-                        {nowProg.desc}
-                      </p>
-                    )}
-
-                    <div
-                      className="mt-2.5 h-[3px] w-full overflow-hidden rounded-full bg-white/[0.12]"
-                      role="progressbar"
-                      aria-valuenow={Math.round(nowProg ? nowProgressPct : 100)}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                    >
-                      <div
-                        className="h-full rounded-full bg-white transition-[width] duration-1000 ease-linear"
-                        style={{ width: `${nowProg ? Math.max(3, nowProgressPct) : 100}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Up Next List with Show Artwork Images & Accurate Timing */}
-                  <div className="mt-3.5">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/48">
-                        Up Next
+                  {/* ON NOW section */}
+                  <section aria-label="On now">
+                    <div className="flex items-center gap-3 px-1 pb-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">
+                        On now
                       </span>
+                      <span aria-hidden="true" className="h-px flex-1 bg-white/[0.08]" />
+                      {nowProg && (
+                        <span className="text-[11px] font-medium tabular-nums text-white/48">
+                          {formatRemaining(nowProg.stop, nowMs)}
+                        </span>
+                      )}
+                    </div>
+
+                    <article className="relative overflow-hidden rounded-2xl border border-white/[0.12] bg-white/[0.04] p-3">
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-r bg-white"
+                      />
+
+                      <div className="flex items-center gap-3">
+                        <ShowArtwork
+                          src={nowProg?.icon}
+                          film={nowProg ? isFilmProgramme(nowProg) : false}
+                          className="h-[56px] w-[96px] rounded-xl sm:h-[62px] sm:w-[106px]"
+                          iconClass="h-4 w-4"
+                        />
+
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-1 flex items-center gap-2">
+                            <span
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#7FC8A0]/[0.12] px-2 py-0.5 text-[10.5px] font-semibold"
+                              style={{ color: OK }}
+                            >
+                              <span
+                                className="h-[5.5px] w-[5.5px] rounded-full"
+                                style={{ background: OK }}
+                              />
+                              Live
+                            </span>
+
+                            {nowProg && (
+                              <span className="truncate text-[11.5px] tabular-nums text-white/48">
+                                {formatDuration(nowProg.stop - nowProg.start)}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-white">
+                            {nowProg
+                              ? nowProg.title
+                              : `${previewChannel.language} · ${previewChannel.genre} Live`}
+                          </p>
+
+                          <p className="mt-0.5 truncate text-[12px] tabular-nums text-white/48">
+                            {nowProg
+                              ? formatStbTimeRange(nowProg.start, nowProg.stop)
+                              : `${previewChannel.language} · ${previewChannel.genre}`}
+                          </p>
+                        </div>
+                      </div>
+
+                      {nowProg?.desc && (
+                        <p className="mt-2.5 line-clamp-2 text-[12px] leading-[1.45] text-white/50">
+                          {nowProg.desc}
+                        </p>
+                      )}
+
+                      <div
+                        className="mt-2.5 h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.12]"
+                        role="progressbar"
+                        aria-valuenow={Math.round(nowProg ? nowProgressPct : 100)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className="h-full rounded-full bg-white transition-[width] duration-1000 ease-linear"
+                          style={{ width: `${nowProg ? Math.max(3, nowProgressPct) : 100}%` }}
+                        />
+                      </div>
+                    </article>
+                  </section>
+
+                  {/* UP NEXT section */}
+                  <section aria-label="Up next" className="pt-3.5">
+                    <div className="flex items-center gap-3 px-1 pb-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">
+                        Up next
+                      </span>
+                      <span aria-hidden="true" className="h-px flex-1 bg-white/[0.08]" />
                       {epgLoading && (
-                        <span className="text-[11px] text-white/35">Updating guide…</span>
+                        <span className="text-[11px] text-white/35">Updating…</span>
                       )}
                     </div>
 
                     {upcomingList.length === 0 ? (
-                      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-[12px] text-white/45">
+                      <div className="rounded-2xl border border-transparent bg-white/[0.025] px-3.5 py-3 text-[12px] text-white/45">
                         No upcoming schedule data available for this channel.
                       </div>
                     ) : (
-                      <div className="space-y-1.5">
+                      <div className="space-y-1">
                         {upcomingList.map((prog) => {
                           const dur = formatDuration(prog.stop - prog.start);
                           const startsIn = formatStartsIn(prog.start, nowMs);
                           return (
                             <div
                               key={prog.id}
-                              className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.025] p-2"
+                              className="flex items-center gap-3 rounded-2xl border border-transparent bg-white/[0.025] p-2.5 transition-colors duration-150 hover:border-white/[0.12] hover:bg-white/[0.075]"
                             >
                               <ShowArtwork
                                 src={prog.icon}
                                 film={isFilmProgramme(prog)}
-                                className="h-[46px] w-[78px] rounded-lg sm:h-[50px] sm:w-[86px]"
+                                className="h-[48px] w-[82px] rounded-xl sm:h-[52px] sm:w-[90px]"
                                 iconClass="h-4 w-4"
                               />
 
                               <div className="min-w-0 flex-1">
-                                <p className="truncate text-[12.5px] font-semibold text-white/92">
+                                <p className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-white/92">
                                   {prog.title}
                                 </p>
-                                <p className="mt-0.5 truncate text-[11px] tabular-nums text-white/52">
+                                <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-white/50">
                                   {formatStbTimeRange(prog.start, prog.stop)}
                                 </p>
-                                <p className="mt-0.5 truncate text-[10.5px] tabular-nums text-white/40">
+                                <p className="mt-0.5 truncate text-[11px] tabular-nums text-white/40">
                                   {startsIn} · {dur}
                                 </p>
                               </div>
 
-                              <span className="hidden shrink-0 items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-white/55 sm:inline-flex">
+                              <span className="hidden shrink-0 rounded-full bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-white/62 sm:inline-block">
                                 {isFilmProgramme(prog) ? 'Movie' : prog.category || 'Show'}
                               </span>
                             </div>
@@ -1675,7 +1801,7 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
                         })}
                       </div>
                     )}
-                  </div>
+                  </section>
                 </>
               ) : (
                 <div className="flex h-full items-center justify-center text-[13px] text-white/45">
@@ -1685,10 +1811,7 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
             </div>
 
             {/* Footer: Quick Action Color Keys Legend (hidden in mobile/portrait) */}
-            <footer
-              className="hidden shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.08] px-3 py-2 text-[11.5px] md:flex [@media(orientation:portrait)_and_(max-width:900px)]:!hidden"
-              style={{ background: '#191C20' }}
-            >
+            <footer className="hidden shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.08] bg-black/[0.16] px-3.5 py-2 text-[11.5px] md:flex [@media(orientation:portrait)_and_(max-width:900px)]:!hidden">
               <button
                 ref={(el) => {
                   actionRefs.current[0] = el;

@@ -1277,23 +1277,28 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
 
         const hls = new Hls({
           lowLatencyMode: false,
-          liveSyncDurationCount: isLiteTv ? 4 : 3,
-          liveMaxLatencyDurationCount: isLiteTv ? 10 : 8,
-          maxBufferLength: isLiteTv ? 18 : 22,
-          maxMaxBufferLength: isLiteTv ? 32 : 42,
-          backBufferLength: isLiteTv ? 8 : 14,
-          maxBufferHole: 0.6,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: isLiteTv ? 9 : 8,
+          maxBufferLength: isLiteTv ? 20 : 24,
+          maxMaxBufferLength: isLiteTv ? 36 : 48,
+          backBufferLength: isLiteTv ? 6 : 14,
+          maxBufferHole: 0.8,
+          nudgeOffset: 0.2,
+          nudgeMaxRetry: 15,
+          maxFragLookUpTolerance: 0.35,
           highBufferWatchdogPeriod: 2,
-          nudgeMaxRetry: 12,
           capLevelToPlayerSize: true,
-          abrEwmaDefaultEstimate: isLiteTv ? 850_000 : 1_200_000,
+          abrEwmaDefaultEstimate: isLiteTv ? 750_000 : 1_200_000,
+          abrBandWidthFactor: 0.78,
+          abrBandWidthUpFactor: 0.65,
+          abrMaxWithRealBitrate: true,
           startLevel: -1,
           manifestLoadingMaxRetry: 5,
-          manifestLoadingRetryDelay: 700,
+          manifestLoadingRetryDelay: 600,
           levelLoadingMaxRetry: 5,
-          levelLoadingRetryDelay: 700,
+          levelLoadingRetryDelay: 600,
           fragLoadingMaxRetry: 6,
-          fragLoadingRetryDelay: 700,
+          fragLoadingRetryDelay: 600,
           enableWorker: true,
           startFragPrefetch: true,
           loader: ProxyAwareHlsLoader as unknown as typeof Hls.DefaultConfig.loader,
@@ -1402,13 +1407,13 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
             });
           }
           const retryParameters: shaka.extern.RetryParameters = {
-            maxAttempts: 4,
-            baseDelay: 400,
-            backoffFactor: 1.5,
-            fuzzFactor: 0.3,
-            timeout: 16000,
-            stallTimeout: 10000,
-            connectionTimeout: 10000,
+            maxAttempts: 5,
+            baseDelay: 300,
+            backoffFactor: 1.4,
+            fuzzFactor: 0.25,
+            timeout: 15000,
+            stallTimeout: 6000,
+            connectionTimeout: 8000,
           };
           const preferredVideoCodecs =
             !caps.hevcSupported || forceAvcOnlyRef.current ? ['avc1'] : [];
@@ -1447,18 +1452,23 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
             preferredAudioCodecs,
             abr: {
               enabled: true,
-              defaultBandwidthEstimate: isLiteTv ? 850_000 : 1_200_000,
+              defaultBandwidthEstimate: isLiteTv ? 750_000 : 1_200_000,
+              bandwidthDowngradeTarget: 0.8,
+              bandwidthUpgradeTarget: 0.68,
+              switchInterval: 6,
               restrictToElementSize: isLiteTv,
             },
             streaming: {
-              bufferingGoal: isLiteTv ? 18 : 22,
-              rebufferingGoal: isLiteTv ? 3.5 : 2.5,
-              bufferBehind: isLiteTv ? 12 : 20,
+              lowLatencyMode: false,
+              bufferingGoal: isLiteTv ? 20 : 24,
+              rebufferingGoal: isLiteTv ? 1.8 : 2.0,
+              bufferBehind: isLiteTv ? 10 : 18,
               segmentPrefetchLimit: 3,
               stallEnabled: true,
-              stallThreshold: 3.0,
+              stallThreshold: 2.5,
               gapDetectionThreshold: 0.5,
-              gapJumpTimerTime: 0.4,
+              gapJumpTimerTime: 0.3,
+              inaccurateManifestTolerance: 2,
               allowMediaSourceRecoveries: true,
               ignoreTextStreamFailures: true,
               alwaysStreamText: false,
@@ -1631,26 +1641,31 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
       if (!onStbFullscreenChange) {
         onToggleStbFullscreen?.();
       }
-      try {
-        if (nextFs) {
-          if (el?.requestFullscreen) {
-            await el.requestFullscreen();
-          } else if (el?.webkitRequestFullscreen) {
-            await el.webkitRequestFullscreen();
+      const isTvLite =
+        typeof document !== 'undefined' &&
+        document.documentElement.classList.contains('snv-tv-lite');
+      if (!isTvLite) {
+        try {
+          if (nextFs) {
+            if (el?.requestFullscreen) {
+              await el.requestFullscreen();
+            } else if (el?.webkitRequestFullscreen) {
+              await el.webkitRequestFullscreen();
+            }
+            if (orientation?.lock) {
+              await orientation.lock('landscape').catch(() => { });
+            }
+          } else {
+            if (document.fullscreenElement && document.exitFullscreen) {
+              await document.exitFullscreen();
+            } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+              await doc.webkitExitFullscreen();
+            }
+            orientation?.unlock?.();
           }
-          if (orientation?.lock) {
-            await orientation.lock('landscape').catch(() => { });
-          }
-        } else {
-          if (document.fullscreenElement && document.exitFullscreen) {
-            await document.exitFullscreen();
-          } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
-            await doc.webkitExitFullscreen();
-          }
-          orientation?.unlock?.();
+        } catch {
+          // Fallback CSS 100vw x 100dvh fixed fullscreen stays active cleanly
         }
-      } catch {
-        // Fallback CSS 100vw x 100dvh fixed fullscreen stays active cleanly
       }
       scheduleHideControls();
       return;
@@ -1953,7 +1968,7 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
       className={`relative w-full select-none overflow-hidden bg-black ${expandedFullscreen
         ? 'fixed inset-0 z-[9999] h-[100dvh] w-[100vw] rounded-none'
         : stbPreviewMode
-          ? 'aspect-video w-full rounded-xl border border-white/[0.12] shadow-[0_18px_46px_-22px_rgba(0,0,0,0.9)]'
+          ? 'aspect-video w-full md:rounded-2xl md:border md:border-white/[0.095] md:shadow-[0_18px_46px_-22px_rgba(0,0,0,0.9)]'
           : 'aspect-video max-h-[58dvh] border-y border-white/[0.10] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)] lg:rounded-2xl lg:border'
         }`}
     >
@@ -1962,6 +1977,7 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
       <video
         ref={videoRef}
         playsInline
+        preload="auto"
         crossOrigin="anonymous"
         onClick={handleVideoSurfaceClick}
         onDoubleClick={() => {
@@ -1971,7 +1987,7 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
             onToggleStbFullscreen?.();
           }
         }}
-        style={{ objectFit: fitMode, objectPosition: 'center' }}
+        style={{ objectFit: fitMode, objectPosition: 'center', transform: 'translateZ(0)' }}
         className={`absolute inset-0 h-full w-full max-h-none max-w-none cursor-pointer bg-black ${objectFitClass}`}
       />
 
@@ -2278,7 +2294,7 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
                 <span className="h-[6px] w-[6px] rounded-full" style={{ background: OK }} />
                 Live
               </button>
-              {nowProg && <span>{formatRemaining(nowProg.stop, nowMs)} left</span>}
+              {nowProg && <span>{formatRemaining(nowProg.stop, nowMs)}</span>}
             </div>
           </div>
         </div>
