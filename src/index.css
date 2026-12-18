@@ -229,10 +229,10 @@
 }
 
 /*
- * Moderate blur on larger screens only.
- * Mobile gets a nearly opaque surface for better performance and readability.
+ * Moderate frosted glass on pointer-capable desktop screens only.
+ * Smart TVs, Fire TV Stick, Android TV, and mobile get crisp opaque surfaces for smooth playback.
  */
-@media (min-width: 768px) {
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass-surface {
       background: rgba(38, 39, 38, 0.82);
@@ -252,6 +252,14 @@
       -webkit-backdrop-filter: blur(16px) saturate(108%);
     }
   }
+}
+
+html.snv-tv-lite .glass-surface,
+html.snv-tv-lite .glass-panel,
+html.snv-tv-lite .glass-dock {
+  background: rgba(24, 27, 32, 0.96) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* ==========================================================================

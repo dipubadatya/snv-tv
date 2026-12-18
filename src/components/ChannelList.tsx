@@ -1,5 +1,5 @@
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Star, Search, X, SlidersHorizontal, Check } from "lucide-react";
 import { Channel, CategorySelection, EpgSummaryEntry } from "../types";
 import { ChannelLogo } from "./ChannelLogo";
@@ -40,12 +40,19 @@ const GlassStyles: React.FC = () => (
 .snv-channels {
   background: rgba(21, 24, 28, 0.96);
 }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .snv-channels {
-    background: rgba(21, 24, 28, 0.78);
-    backdrop-filter: blur(24px) saturate(120%);
-    -webkit-backdrop-filter: blur(24px) saturate(120%);
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .snv-channels {
+      background: rgba(21, 24, 28, 0.78);
+      backdrop-filter: blur(24px) saturate(120%);
+      -webkit-backdrop-filter: blur(24px) saturate(120%);
+    }
   }
+}
+html.snv-tv-lite .snv-channels {
+  background: rgba(21, 24, 28, 0.97) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 @media (prefers-reduced-transparency: reduce) {
   .snv-channels {
@@ -85,7 +92,7 @@ const Chip: React.FC<{
 
 /* --- Component ---------------------------------------------------- */
 
-export const ChannelList: React.FC<ChannelListProps> = ({
+const ChannelListComponent: React.FC<ChannelListProps> = ({
   channels,
   activeChannel,
   onSelectChannel,
@@ -561,3 +568,5 @@ export const ChannelList: React.FC<ChannelListProps> = ({
     </aside>
   );
 };
+
+export const ChannelList = memo(ChannelListComponent);
