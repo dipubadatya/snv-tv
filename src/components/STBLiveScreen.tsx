@@ -1590,7 +1590,13 @@ const STBLiveScreenComponent: React.FC<STBLiveScreenProps> = ({
           className="contents md:order-3 md:flex md:w-[42%] md:shrink-0 md:flex-col md:gap-3"
         >
           {/* Top Half: 16:9 Live Preview Video Player (Pinned Top on Mobile, Top of Column 3 on PC/TV) */}
-          <div className="order-1 sticky top-0 z-20 shrink-0 border-b border-white/[0.08] bg-[#14161A] md:static md:border-b-0 md:bg-transparent">
+          <div
+            className={
+              isFullscreen
+                ? 'contents'
+                : 'order-1 sticky top-0 z-20 shrink-0 border-b border-white/[0.08] bg-[#14161A] md:static md:border-b-0 md:bg-transparent'
+            }
+          >
             <VideoPlayer
               channel={previewChannel}
               epgSummary={previewChannel ? epgSummary[previewChannel.id] || null : null}

@@ -1630,9 +1630,9 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
 
     const currentlyFs = Boolean(
       document.fullscreenElement ||
-        doc.webkitFullscreenElement ||
-        doc.msFullscreenElement ||
-        (stbPreviewMode && stbFullscreen)
+      doc.webkitFullscreenElement ||
+      doc.msFullscreenElement ||
+      (stbPreviewMode && stbFullscreen)
     );
 
     if (stbPreviewMode) {
@@ -1641,10 +1641,11 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
       if (!onStbFullscreenChange) {
         onToggleStbFullscreen?.();
       }
-      const isTvLite =
-        typeof document !== 'undefined' &&
-        document.documentElement.classList.contains('snv-tv-lite');
-      if (!isTvLite) {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+      const isSmartTvUa = /(tizen|webos|smart-tv|smarttv|aft|firetv|bravia|googletv|viera|netcast|silk)/i.test(
+        ua
+      );
+      if (!isSmartTvUa) {
         try {
           if (nextFs) {
             if (el?.requestFullscreen) {
@@ -1664,7 +1665,7 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
             orientation?.unlock?.();
           }
         } catch {
-          // Fallback CSS 100vw x 100dvh fixed fullscreen stays active cleanly
+          // Fallback CSS 100vw x 100vh fixed fullscreen stays active cleanly
         }
       }
       scheduleHideControls();
@@ -1965,11 +1966,27 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
           setShowControls(false);
         }
       }}
-      className={`relative w-full select-none overflow-hidden bg-black ${expandedFullscreen
-        ? 'fixed inset-0 z-[9999] h-[100dvh] w-[100vw] rounded-none'
+      style={
+        expandedFullscreen
+          ? {
+            position: 'fixed',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            width: '100vw',
+            height: '100vh',
+            maxWidth: 'none',
+            maxHeight: 'none',
+            zIndex: 9999,
+          }
+          : undefined
+      }
+      className={`select-none overflow-hidden bg-black ${expandedFullscreen
+        ? 'fixed inset-0 z-[9999] h-screen w-screen rounded-none'
         : stbPreviewMode
-          ? 'aspect-video w-full md:rounded-2xl md:border md:border-white/[0.095] md:shadow-[0_18px_46px_-22px_rgba(0,0,0,0.9)]'
-          : 'aspect-video max-h-[58dvh] border-y border-white/[0.10] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)] lg:rounded-2xl lg:border'
+          ? 'relative aspect-video w-full md:rounded-2xl md:border md:border-white/[0.095] md:shadow-[0_18px_46px_-22px_rgba(0,0,0,0.9)]'
+          : 'relative aspect-video w-full max-h-[58dvh] border-y border-white/[0.10] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)] lg:rounded-2xl lg:border'
         }`}
     >
       <PlayerStyles />
@@ -2372,8 +2389,8 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
                               scheduleHideControls();
                             }}
                             className={`flex h-10 items-center justify-center rounded-xl text-[13px] font-semibold tabular-nums transition-colors active:scale-95 ${FOCUS_RING} ${selected
-                                ? 'bg-white text-[#1D2025]'
-                                : 'border border-white/[0.10] bg-white/[0.06] text-white/85 hover:bg-white/[0.14]'
+                              ? 'bg-white text-[#1D2025]'
+                              : 'border border-white/[0.10] bg-white/[0.06] text-white/85 hover:bg-white/[0.14]'
                               }`}
                           >
                             {pct}%
@@ -2398,8 +2415,8 @@ const VideoPlayerComponent: React.FC<VideoPlayerProps> = ({
                             type="button"
                             onClick={() => selectFitMode(mode)}
                             className={`flex h-10 items-center justify-center rounded-xl px-2 text-[12.5px] font-semibold transition-colors active:scale-95 ${FOCUS_RING} ${selected
-                                ? 'bg-white text-[#1D2025]'
-                                : 'border border-white/[0.10] bg-white/[0.06] text-white/85 hover:bg-white/[0.14]'
+                              ? 'bg-white text-[#1D2025]'
+                              : 'border border-white/[0.10] bg-white/[0.06] text-white/85 hover:bg-white/[0.14]'
                               }`}
                           >
                             {FIT_MODE_META[mode].label}
